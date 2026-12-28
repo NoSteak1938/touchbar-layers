@@ -3,15 +3,53 @@
 // our bar and gives the Touch Bar back to the system and the active app.
 //
 // The profile is changed from outside: tbl-switch.sh writes state.json and posts the Darwin notification
-// com.touchbarlayers.profile-changed. macOS itself handles Fn (quick actions).
+// com.touchbarlayers.profile-changed. The Fn key is left alone.
 
 import AppKit
 import notify
+
+// Hidden shortcut: hold the left and the right side of our bar together.
+final class Chord: NSObject {
+    static let shared = Chord()
+    var onChord: () -> Void = {}
+    private(set) var active = false   // taps and long presses are ignored meanwhile
+    private var held: Set<String> = []
+    private var recognizers: [String: NSPressGestureRecognizer] = [:]
+
+    func attach(to view: NSView, side: String) {
+        let g = NSPressGestureRecognizer(target: self, action: #selector(press(_:)))
+        g.allowedTouchTypes = .direct
+        g.minimumPressDuration = 0.5
+        view.addGestureRecognizer(g)
+        recognizers[side] = g
+        held.remove(side)   // the release of a hold on the previous bar never arrives
+    }
+    func enable(_ side: String, _ on: Bool) { recognizers[side]?.isEnabled = on }
+
+    @objc private func press(_ g: NSPressGestureRecognizer) {
+        guard let side = recognizers.first(where: { $0.value === g })?.key else { return }
+        switch g.state {
+        case .began:
+            held.insert(side)
+            log("chord: \(side) held")
+            guard held.count == 2, !active else { return }
+            active = true
+            onChord()
+            // The bar is rebuilt, so the release may never arrive.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.held = []; self.active = false }
+        case .ended, .cancelled, .failed:
+            held.remove(side)
+        default:
+            break
+        }
+    }
+}
 
 // Item wrapper: short and long press from the configuration.
 final class TapView: NSView {
     let onTap: ActionConfig?
     let onLong: ActionConfig?
+    var takesTap: (NSGestureRecognizer) -> Bool = { _ in false }   // the content's own use for a tap
 
     init(content: NSView, onTap: ActionConfig?, onLong: ActionConfig?) {
         self.onTap = onTap
@@ -26,7 +64,7 @@ final class TapView: NSView {
             heightAnchor.constraint(equalToConstant: 30),
         ])
         if onTap != nil {
-            let g = NSClickGestureRecognizer(target: self, action: #selector(tap))
+            let g = NSClickGestureRecognizer(target: self, action: #selector(tap(_:)))
             g.allowedTouchTypes = .direct
             addGestureRecognizer(g)
         }
@@ -39,14 +77,151 @@ final class TapView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    @objc func tap() { Actions.run(onTap) }
-    @objc func long(_ g: NSPressGestureRecognizer) { if g.state == .began { Actions.run(onLong) } }
+    @objc func tap(_ g: NSGestureRecognizer) { if !Chord.shared.active, !takesTap(g) { Actions.run(onTap) } }
+    @objc func long(_ g: NSPressGestureRecognizer) { if g.state == .began, !Chord.shared.active { Actions.run(onLong) } }
 }
 
 final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     static let trayId = "com.touchbarlayers.tray"
     let notifyName = "com.touchbarlayers.profile-changed"
-    let placement = Int(ProcessInfo.processInfo.environment["TBL_PLACEMENT"] ?? "") ?? 1
+    let approvals = Approvals()
+    var activities = Dictionary(uniqueKeysWithValues: Provider.all.map { ($0, Activity()) })
+    var slot: FadeSlot?
+    private var slotViews: [String: NSView] = [:]
+    private var quotaItem: ItemConfig?
+    private var approvalKey: String?
+    private var approvalViews: [ObjectIdentifier: NSView] = [:]   // one for each meter: a view has a single place
+    // The layout's own assistant; the meter moves to the other one while that is the one in use.
+    var configured: String { profile(active)?.items?.first { $0.type == "quota" }?.provider ?? "claude" }
+    private var shownSlot = ""
+    private var shownProvider = ""
+    // shortcut: with both assistants working, the one with the latest event is shown; upgrade when the bar can hold two.
+    var provider: String {
+        if let p = approvals.provider { return p }
+        let busy = Provider.all.filter { activities[$0]!.state() != .idle }
+        if let p = busy.max(by: { activities[$0]!.lastEvent < activities[$1]!.lastEvent }) { return p }
+        if !Provider.isOpen(configured), let p = Provider.all.first(where: { meterReady($0) }) { return p }
+        return configured
+    }
+    // An open app is enough for the layout's own assistant; the other one also needs limits to show.
+    private func meterReady(_ p: String) -> Bool {
+        Provider.isOpen(p) && (p == configured || QuotaLogic.load()?.providers?[p]?.windows?.isEmpty == false)
+    }
+    var assistantOpen: Bool { demo.map { !$0.closed } ?? Provider.all.contains { meterReady($0) } }
+    // The icon tells the assistants apart, so it shows only while both are in use.
+    private var bothOpen: Bool {
+        demo?.both ?? Provider.all.allSatisfy { Provider.isOpen($0) || activities[$0]!.state() != .idle || approvals.provider == $0 }
+    }
+
+    private static func apply(_ msg: [String: String], to list: inout [String: Activity]) {
+        let p = msg["provider"] ?? "claude"
+        guard let session = msg["session"], list[p] != nil else { return }
+        list[p]?.handle(event: msg["event"] ?? "", session: session, tool: msg["tool"] ?? "",
+                        subagent: msg["subagent"] == "1", error: msg["error"] ?? "")
+        if let used = msg["used"].flatMap(Int.init), let limit = msg["limit"].flatMap(Int.init) {
+            list[p]?.setContext(session: session, used: used, limit: limit)
+        }
+    }
+
+    // MARK: demo (scripts/demo.mjs): made-up data over the real one, which comes back at the end
+
+    private struct Demo {
+        var activities: [String: Activity]
+        var last = Date()
+        var closed = false, both = false, font = false
+        // Percent used, minutes left and tokens; "tween" moves them little by little.
+        var values = ["claude.5h": 42.0, "claude.7d": 18, "claude.5hLeft": 119, "claude.7dLeft": 5070, "claude.context": 0,
+                      "codex.5h": 42.0, "codex.7d": 18, "codex.5hLeft": 119, "codex.7dLeft": 5070]
+        var tweens: [String: (from: Double, to: Double, start: Date, time: Double, ramp: Bool)] = [:]
+    }
+    private var demo: Demo?
+    private var demoTimer: Timer?
+
+    private func demoStep(_ step: String, _ msg: [String: String]) {
+        if step == "end" { endDemo(); return }
+        if demo == nil {
+            demo = Demo(activities: activities)
+            for p in Provider.all { activities[p]!.reset() }
+            QuotaView.demoPage = .week
+            QuotaLogic.steady = true
+            QuotaView.forgetNotices()
+        }
+        demo!.last = Date()
+        demo!.closed = step == "closed"
+        switch step {
+        case "both":
+            demo!.both = true
+            // In one step, so that the icon first comes in with ChatGPT and not on Claude's meter.
+            if msg["provider"] == "codex" { activities["codex"]!.handle(event: "UserPromptSubmit", session: "demo", tool: "") }
+        case "one": demo!.both = false
+        case "alarm": demo!.values["claude.5h"] = 92
+        case "calm": demo!.values["claude.5h"] = 42; demo!.values["claude.7d"] = 18
+        case "weekalarm": demo!.values["claude.7d"] = 91
+        case "press": approvals.pressDemo(in: Array(approvalViews.values))
+        case "speed": for p in Provider.all { activities[p]!.speed = Double(msg["over"] ?? "") ?? 1 }
+        case "tween":
+            let time = Double(msg["over"] ?? "") ?? 0
+            for (k, v) in demo!.values { if let to = msg[k].flatMap(Double.init) { demo!.tweens[k] = (v, to, Date(), time, msg["curve"] == "ramp") } }
+            if demoTimer == nil {
+                demoTimer = Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { [weak self] _ in self?.demoFrame() }
+            }
+        case "week", "context": QuotaView.demoPage = QuotaView.Page(rawValue: step)
+        case "font": demo!.font.toggle(); toggleFont()
+        case "page0", "page1", "page2": miniViews.forEach { $0.show(page: Int(step.suffix(1))) }
+        case "pt", "es", "en": demoLanguage = step
+        default: break
+        }
+        refreshQuota()
+    }
+
+    // Slow start, a burst in the middle, soft landing.
+    private static func snap(_ x: Double) -> Double { x < 0.5 ? 16 * pow(x, 5) : 1 - pow(2 - 2 * x, 5) / 2 }
+    // Speed ramp: shoots off, almost stops a third of the way, shoots off again.
+    private static func ramp(_ x: Double) -> Double {
+        if x < 0.25 { return 0.34 * snap(x / 0.25) }
+        if x < 0.6 { return 0.34 + 0.08 * (x - 0.25) / 0.35 }
+        return 0.42 + 0.58 * snap((x - 0.6) / 0.4)
+    }
+
+    private func demoFrame() {
+        guard demo != nil else { return }
+        for (k, t) in demo!.tweens {
+            let x = t.time > 0 ? min(1, Date().timeIntervalSince(t.start) / t.time) : 1
+            demo!.values[k] = t.from + (t.to - t.from) * (t.ramp ? App.ramp(x) : App.snap(x))
+            if x >= 1 { demo!.tweens[k] = nil }
+        }
+        if demo!.tweens.isEmpty { demoTimer?.invalidate(); demoTimer = nil }
+        if let used = demo!.values["claude.context"], used > 0 { activities["claude"]!.setContext(session: "demo", used: Int(used), limit: 400_000) }
+        refreshQuota()
+    }
+
+    private func endDemo() {
+        guard let d = demo else { return }
+        demo = nil
+        demoTimer?.invalidate()
+        demoTimer = nil
+        demoLanguage = nil
+        QuotaView.demoPage = nil
+        QuotaLogic.steady = false
+        QuotaView.forgetNotices()
+        activities = d.activities
+        miniViews.forEach { $0.show(page: nil) }
+        if d.font { toggleFont() }
+        refreshQuota()
+    }
+
+    private func quotaCache() -> QuotaCache? {
+        guard let demo else { return QuotaLogic.load() }
+        let at = { (s: TimeInterval) in QuotaLogic.iso.string(from: Date().addingTimeInterval(s)) }
+        let v = { (k: String) in demo.values[k] ?? 0 }
+        return QuotaCache(providers: Dictionary(uniqueKeysWithValues: Provider.all.map { p in
+            let windows = [("5h", 300.0), ("7d", 10080.0)].map { id, minutes in
+                QuotaWindow(id: id, label: id, minutes: minutes, remainingPercent: 100 - v("\(p).\(id)"), resetsAt: at(v("\(p).\(id)Left").rounded() * 60 - 30))
+            }
+            return (p, QuotaProvider(windows: windows, fetchedAt: at(0), error: nil))
+        }))
+    }
+    let placement = Int(ProcessInfo.processInfo.environment["TBL_PLACEMENT"] ?? "") ?? 0
 
     var config = Config(defaultProfile: "a", profiles: [])
     var active = "a"
@@ -57,6 +232,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     var quotaViews: [QuotaView] = []
     var valueViews: [ValueView] = []
     var clockViews: [ClockView] = []
+    var miniViews: [MiniStatusView] = []
     var vpnViews: [VPNView] = []
     var batteryViews: [BatteryView] = []
     var diskViews: [DiskView] = []
@@ -65,6 +241,10 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     var location: LocationTracker?
     var quotaWatch: DispatchSourceFileSystemObject?
     var tick: Timer?
+    private var beat: Timer?
+    private var checkingVPN = false
+    private var marked = Date.distantPast
+    private var cacheChanged = false
 
     func applicationDidFinishLaunching(_ n: Notification) {
         guard PrivateTB.available else { log("private Touch Bar API not available"); NSApp.terminate(nil); return }
@@ -72,6 +252,18 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         active = readState() ?? config.defaultProfile
         setupStatusItem()
         setupTray()
+        Chord.shared.onChord = { [weak self] in self?.toggleFont() }
+        approvals.onChange = { [weak self] in self?.renderActivity() }
+        approvals.onEvent = { [weak self] msg in
+            guard let self else { return }
+            self.markActivity(msg)
+            if msg["event"] == "Demo" { self.demoStep(msg["tool"] ?? "", msg) }
+            // During the demo the real events are kept aside.
+            else if self.demo != nil, msg["session"]?.hasPrefix("demo") != true { App.apply(msg, to: &self.demo!.activities) }
+            else { self.demo?.last = Date(); App.apply(msg, to: &self.activities) }
+            self.renderActivity()
+        }
+        approvals.start()
 
         notify_register_dispatch(notifyName, &notifyToken, DispatchQueue.main) { [weak self] _ in self?.reloadState() }
         NotificationCenter.default.addObserver(forName: .tblSwitchProfile, object: nil, queue: .main) { [weak self] n in
@@ -80,9 +272,24 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         }
 
         let ws = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
+                let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard let self, let id = app?.bundleIdentifier, let p = Provider.all.first(where: { Provider.appIds($0).contains(id) }) else { return }
+                // A moment later, so the list of running apps is up to date.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    Provider.refreshOpen()
+                    if !Provider.isOpen(p) { self.activities[p]?.reset() }
+                    // The collector rests while both apps are closed.
+                    else if name == NSWorkspace.didLaunchApplicationNotification { Actions.run(ActionConfig(action: "refreshQuota", app: nil, url: nil, profile: nil)) }
+                    self.renderActivity()
+                }
+            }
+        }
         ws.addObserver(self, selector: #selector(reapply), name: NSWorkspace.didWakeNotification, object: nil)
         // After sleep, ask for fresh data right away, before the old data turns gray.
-        ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+        ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.location?.refresh()
             Actions.run(ActionConfig(action: "refreshQuota", app: nil, url: nil, profile: nil))
         }
         ws.addObserver(self, selector: #selector(reapply), name: NSWorkspace.screensDidWakeNotification, object: nil)
@@ -90,10 +297,8 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
         watchQuota()
         // Every 30 s, recalculate the time to reset and staleness (no redraw if nothing changed).
-        tick = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.refreshQuota(); self?.refreshMonitorData() }
-        // Time, VPN, battery: every 5 s.
-        fastTick = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.refreshLocal() }
-        ensureFnSelectorInAllModes()
+        tick = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in Provider.refreshOpen(); self?.refreshQuota(); self?.refreshMonitorData() }
+        tick?.tolerance = 3
         if LocationTracker.enabledInSettings() { location = LocationTracker(); location?.start() }
 
         apply()
@@ -153,10 +358,12 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
     func apply() {
         if let old = bar { PrivateTB.dismiss(old); bar = nil }
-        quotaViews = []; valueViews = []; clockViews = []; vpnViews = []; batteryViews = []; diskViews = []; weatherIcons = []
+        quotaViews = []; valueViews = []; clockViews = []; vpnViews = []; batteryViews = []; diskViews = []; weatherIcons = []; miniViews = []
+        slot = nil; slotViews = [:]; shownSlot = ""; quotaItem = nil; approvalKey = nil; approvalViews = [:]
         updateStatusMenu()
+        scheduleLocal()
         let p = profile(active)
-        setSystemMode(p?.native == true ? (p?.systemMode ?? "app") : "app")
+        setSystemMode(p?.native == true ? (p?.systemMode ?? "app") : "appWithControlStrip")
         guard let p, p.native != true else {
             PrivateTB.setControlStripPresence(App.trayId, false)
             return
@@ -165,7 +372,10 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         b.delegate = self
         // The flexibleSpace type is the system flexible space: it pushes blocks to the edges and the center.
         // Skip icons of apps that are not on this Mac (the default layout is the same for everyone).
+        let meter = p.items?.firstIndex { $0.type == "quota" }
         b.defaultItemIdentifiers = (p.items ?? []).enumerated().compactMap { i, it in
+            // One meter serves both assistants.
+            if it.type == "quota", i != meter { return nil }
             if it.type == "appIcon", let app = it.app, !FileManager.default.fileExists(atPath: app) { return nil }
             return it.type == "flexibleSpace" ? .flexibleSpace : NSTouchBarItem.Identifier("tbl.\(p.id).\(i)")
         }
@@ -178,11 +388,22 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         guard let p = profile(active), let idx = id.rawValue.split(separator: ".").last.flatMap({ Int($0) }),
               let items = p.items, idx < items.count else { return nil }
         let cfg = items[idx]
+        if cfg.type == "quota" {
+            // One place for the meter, the approve buttons and the ones that open an assistant.
+            quotaItem = cfg
+            let s = FadeSlot(slotView())
+            slot = s
+            Chord.shared.attach(to: s, side: "left")
+            let item = NSCustomTouchBarItem(identifier: id)
+            item.view = s
+            DispatchQueue.main.async { [weak self] in self?.renderActivity() }
+            return item
+        }
         let content: NSView
         switch cfg.type ?? "text" {
         case "appIcon":
-            // With a set width: the icon takes the full Touch Bar height (30 pt) and is centered in its cell; wider cells put icons further apart.
-            let side: CGFloat = cfg.width != nil ? 30 : 26
+            // With a set width the icon is centered in its cell; wider cells put icons further apart.
+            let side: CGFloat = 24
             let iv = NSImageView()
             if let path = cfg.app { iv.image = NSWorkspace.shared.icon(forFile: URL(fileURLWithPath: path).resolvingSymlinksInPath().path) } // no alias badge
             iv.imageScaling = .scaleProportionallyUpOrDown
@@ -199,11 +420,6 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             } else {
                 content = iv
             }
-        case "quota":
-            let qv = QuotaView(provider: cfg.provider ?? "")
-            qv.update(QuotaLogic.load())
-            quotaViews.append(qv)
-            content = qv
         case "value":
             let v = ValueView(label: cfg.label ?? "", source: cfg.source ?? "", format: cfg.format ?? "rate")
             v.update(MonitorData.load())
@@ -211,49 +427,215 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             content = v
         case "weatherIcon":
             let w = WeatherIconView(); w.update(MonitorData.load()); weatherIcons.append(w); content = w
+        case "miniStatus":
+            let m = MiniStatusView(); miniViews.append(m); content = m
+            Chord.shared.attach(to: m, side: "right")
         case "clock":
             let c = ClockView(); c.update(); clockViews.append(c); content = c
         case "vpn":
-            let v = VPNView(); v.update(on: VPNState.isOn()); vpnViews.append(v); content = v
+            let v = VPNView(); v.update(on: false); vpnViews.append(v); refreshVPN(); content = v
         case "disk":
             let dv = DiskView(); dv.update(); diskViews.append(dv); content = dv
         case "battery":
             let b = BatteryView(); b.update(); batteryViews.append(b); content = b
         default:
             let label = NSTextField(labelWithString: cfg.text ?? "")
-            label.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
-            label.textColor = color(cfg.color)
+            label.font = tileFont
+            label.textColor = cfg.color == nil ? tileGray : color(cfg.color)
             content = label
         }
         if let w = cfg.width { content.widthAnchor.constraint(equalToConstant: w).isActive = true }
         let item = NSCustomTouchBarItem(identifier: id)
-        item.view = TapView(content: content, onTap: cfg.onTap, onLong: cfg.onLongPress)
+        let tap = TapView(content: content, onTap: cfg.onTap, onLong: cfg.onLongPress)
+        if touchBar.defaultItemIdentifiers.first == id { Chord.shared.attach(to: tap, side: "left") }
+        item.view = tap
         return item
+    }
+
+    // MARK: the meter's place
+
+    private func slotView() -> NSView {
+        // With the app open the buttons take the 7d place inside the meter; closed, they take the place of the open buttons.
+        let p = provider
+        let mode = slotMode(p)
+        if mode != "approve", let v = slotViews[mode] { return v }
+        let v: NSView
+        switch mode {
+        case "approve": v = approvals.makeView()
+        case "open": v = openButtons()
+        default:
+            let qv = QuotaView(provider: p)
+            qv.update(quotaCache())
+            quotaViews.append(qv)
+            let row = NSStackView(views: bothOpen ? [ProviderIcon(p), qv] : [qv])
+            row.spacing = 10
+            let own = p == configured ? quotaItem?.onTap : ActionConfig(action: "launchApp", app: Provider.appIds(p).first, url: nil, profile: nil)
+            let tap = TapView(content: row, onTap: own, onLong: quotaItem?.onLongPress)
+            tap.takesTap = { [weak qv] in qv?.turn(at: $0) ?? false }
+            if let w = quotaItem?.width { qv.widthAnchor.constraint(equalToConstant: w).isActive = true }
+            v = tap
+        }
+        slotViews[mode] = v
+        return v
+    }
+
+    private func slotMode(_ p: String) -> String { assistantOpen ? "meter-\(p)\(bothOpen ? "-icon" : "")" : approvals.waiting ? "approve" : "open" }
+
+    // SF Mono <-> SF Sans, fading the bar out and back in.
+    func toggleFont() {
+        UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: sansFontKey), forKey: sansFontKey)
+        log("font: \(UserDefaults.standard.bool(forKey: sansFontKey) ? "SF Sans" : "SF Mono")")
+        let views = { [weak self] () -> [NSView] in
+            guard let bar = self?.bar else { return [] }
+            return bar.defaultItemIdentifiers.compactMap { bar.item(forIdentifier: $0)?.view }
+        }
+        NSAnimationContext.runAnimationGroup({ c in
+            c.duration = 0.2
+            views().forEach { $0.animator().alphaValue = 0 }
+        }, completionHandler: {
+            self.apply()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                views().forEach { $0.wantsLayer = true; $0.alphaValue = 0 }
+                NSAnimationContext.runAnimationGroup { c in
+                    c.duration = 0.2
+                    views().forEach { $0.animator().alphaValue = 1 }
+                }
+            }
+        })
+    }
+
+
+    func renderActivity() {
+        // The demo script stopped halfway.
+        if let d = demo, Date().timeIntervalSince(d.last) > 20 { endDemo(); return }   // draws again by itself
+        if approvals.key != approvalKey {
+            approvalKey = approvals.key
+            approvalViews = [:]
+        }
+        let shown = "\(slotMode(provider)) \(approvalKey ?? "")"
+        let target = slot != nil && shown != shownSlot ? slotView() : nil
+        Chord.shared.enable("left", !approvals.waiting)
+        // A tap meant for ✓ or ✕ must not also be taken by the meter's own tap.
+        slotViews.values.compactMap { $0 as? TapView }.flatMap(\.gestureRecognizers).forEach { $0.isEnabled = !approvals.waiting }
+        for v in quotaViews {
+            guard let a = activities[v.provider] else { continue }
+            // The one on its way out keeps still.
+            if let slot, v.isDescendant(of: slot), target.map({ !v.isDescendant(of: $0) }) ?? (slot.leaving.map { v.isDescendant(of: $0) } ?? false) { continue }
+            var buttons: NSView?
+            if approvals.provider == v.provider {
+                buttons = approvalViews[ObjectIdentifier(v)] ?? approvals.makeView()
+                approvalViews[ObjectIdentifier(v)] = buttons
+            }
+            v.show(a.state(), approval: buttons, context: a.context, tasks: a.tasks())
+        }
+        // Last, so the new view comes in complete. Another assistant wipes in; anything else fades.
+        if let target {
+            slot?.show(target, wipe: assistantOpen && shownSlot.hasPrefix("meter-") && shownProvider != provider)
+            shownSlot = shown
+            shownProvider = provider
+        }
+        keepBeat()
+    }
+
+    // Counts the seconds and takes "Done" and the notices away. At rest nothing moves, so there is no timer: events draw.
+    private func keepBeat() {
+        let moving = demo != nil || slot != nil && (QuotaView.noticeShown || activities.values.contains {
+            switch $0.state() { case .working, .done: return true; default: return false }
+        })
+        if !moving { beat?.invalidate(); beat = nil; return }
+        guard beat == nil else { return }
+        beat = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.renderActivity() }
+        beat?.tolerance = 0.05
     }
 
     // MARK: limits data
 
+    // Stand in for the usage meter while both apps are closed: one icon each, in a gray squircle outline.
+    private func openButtons() -> NSView {
+        let stack = NSStackView(views: Provider.all.map { p in
+            let image = NSImage(size: NSSize(width: 56, height: 28), flipped: false) { r in
+                guard let g = NSGraphicsContext.current?.cgContext else { return false }
+                g.addPath(squircle(r))
+                g.setFillColor(NSColor.black.cgColor)
+                g.setStrokeColor(NSColor(white: 1, alpha: 0.38).cgColor)
+                g.setLineWidth(1)
+                g.drawPath(using: .fillStroke)
+                ProviderIcon.draw(p, in: r)
+                return true
+            }
+            let b = NSButton(image: image, target: self, action: #selector(openAssistant(_:)))
+            b.identifier = NSUserInterfaceItemIdentifier(p)
+            b.isBordered = false
+            b.imageScaling = .scaleNone
+            b.widthAnchor.constraint(equalToConstant: image.size.width).isActive = true
+            b.setAccessibilityLabel(L("Open") + " " + Provider.name(p))
+            return b
+        })
+        stack.spacing = 8
+        return stack
+    }
+
+    // Not on this Mac: its download page.
+    @objc private func openAssistant(_ sender: NSButton) {
+        guard let p = sender.identifier?.rawValue else { return }
+        let ws = NSWorkspace.shared
+        if let url = Provider.appIds(p).lazy.compactMap({ ws.urlForApplication(withBundleIdentifier: $0) }).first {
+            ws.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            ws.open(Provider.download(p))
+        }
+    }
+
     func refreshQuota() {
-        guard !quotaViews.isEmpty else { return }
-        let cache = QuotaLogic.load()
-        quotaViews.forEach { $0.update(cache) }
+        if !quotaViews.isEmpty {
+            let cache = quotaCache()
+            quotaViews.forEach { $0.update(cache) }
+        }
+        renderActivity()
     }
 
     func refreshMonitorData() {
-        guard !valueViews.isEmpty || !weatherIcons.isEmpty else { return }
+        guard !valueViews.isEmpty || !weatherIcons.isEmpty || !miniViews.isEmpty else { return }
         let d = MonitorData.load()
         valueViews.forEach { $0.update(d) }
         weatherIcons.forEach { $0.update(d) }
+        miniViews.forEach { $0.update(d) }
     }
 
     func refreshLocal() {
         clockViews.forEach { $0.update() }
+        miniViews.forEach { $0.tick() }
         batteryViews.forEach { $0.update() }
         diskViews.forEach { $0.update() }
-        if !vpnViews.isEmpty {
+        refreshVPN()
+    }
+
+    // The date of this empty file tells the collector that the limits are being used. Once a minute is enough.
+    private func markActivity(_ msg: [String: String]) {
+        guard msg["event"] != "Demo", msg["session"]?.hasPrefix("demo") != true, Date().timeIntervalSince(marked) > 60 else { return }
+        marked = Date()
+        try? Data().write(to: Paths.activity)
+    }
+
+    // It runs two system tools, so never on the main thread.
+    private func refreshVPN() {
+        guard !vpnViews.isEmpty, !checkingVPN else { return }
+        checkingVPN = true
+        DispatchQueue.global(qos: .utility).async {
             let on = VPNState.isOn()
-            vpnViews.forEach { $0.update(on: on) }
+            DispatchQueue.main.async { [weak self] in
+                self?.checkingVPN = false
+                self?.vpnViews.forEach { $0.update(on: on) }
+            }
         }
+    }
+
+    // VPN, battery and disk: every 5 s. A layer with only the time: once a minute, as the minute turns.
+    private func scheduleLocal() {
+        let polls = profile(active)?.items?.contains { ["vpn", "battery", "disk"].contains($0.type) } ?? false
+        let wait = polls ? 5 : 60.02 - Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 60)
+        fastTick?.invalidate()
+        fastTick = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in self?.refreshLocal(); self?.scheduleLocal() }
     }
 
     // MARK: standard Touch Bar modes (System profile = expanded Control Strip)
@@ -269,30 +651,15 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         log("system Touch Bar mode \(cur ?? "nil") -> \(mode)")
     }
 
-    // The Fn profile menu must open in System mode too.
-    func ensureFnSelectorInAllModes() {
-        var fn = (CFPreferencesCopyAppValue("PresentationModeFnModes" as CFString, App.tbDomain) as? [String: String]) ?? [:]
-        var changed = false
-        for m in ["app", "fullControlStrip"] where fn[m] != "workflows" { fn[m] = "workflows"; changed = true }
-        guard changed else { return }
-        CFPreferencesSetAppValue("PresentationModeFnModes" as CFString, fn as CFDictionary, App.tbDomain)
-        CFPreferencesAppSynchronize(App.tbDomain)
-        restartControlStrip()
-        log("Fn modes set to workflows for app and fullControlStrip")
-    }
-
-    // On quit, give the user back their own Touch Bar and Fn settings, saved by install.sh before its first change.
+    // On quit, give the user back their own Touch Bar mode, saved by install.sh before its first change.
     // This used to set mode "app", the mode without the Control Strip, so brightness and volume disappeared after quitting.
     // A key missing from the backup (or no backup at all) is removed, so macOS uses its own default (with the Control Strip).
-    // On the next launch the app turns the Fn layers menu on again (ensureFnSelectorInAllModes).
     func restoreUserSettings() {
         let backup = Paths.support.appendingPathComponent("backup/touchbar.agent.plist")
         let saved = (try? Data(contentsOf: backup))
             .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] } ?? [:]
-        for key in ["PresentationModeGlobal", "PresentationModeFnModes"] {
-            let value: CFPropertyList? = saved[key].map { $0 as AnyObject }
-            CFPreferencesSetAppValue(key as CFString, value, App.tbDomain)
-        }
+        let mode: CFPropertyList? = saved["PresentationModeGlobal"].map { $0 as AnyObject }
+        CFPreferencesSetAppValue("PresentationModeGlobal" as CFString, mode, App.tbDomain)
         CFPreferencesAppSynchronize(App.tbDomain)
         restartControlStrip()
         log("user Touch Bar settings restored")
@@ -312,7 +679,12 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         let fd = open(Paths.quotaDir.path, O_EVTONLY)
         guard fd >= 0 else { return }
         let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename], queue: .main)
-        src.setEventHandler { [weak self] in self?.refreshQuota(); self?.refreshMonitorData() }
+        // One poll writes several files: read them once, when it is over.
+        src.setEventHandler { [weak self] in
+            guard let self, !self.cacheChanged else { return }
+            self.cacheChanged = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.cacheChanged = false; self.refreshQuota(); self.refreshMonitorData() }
+        }
         src.setCancelHandler { close(fd) }
         src.resume()
         quotaWatch = src
@@ -320,9 +692,28 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
     // MARK: Control Strip icon and menu bar menu
 
+    // The usage bar in short: used, left and the time marker.
+    static let trayIcon = NSImage(size: NSSize(width: 32, height: 14), flipped: false) { r in
+        let track = NSRect(x: 0, y: r.midY - 1.5, width: r.width, height: 3)
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).addClip()
+        NSColor(white: 1, alpha: 0.38).setFill()
+        track.fill()
+        NSColor.white.setFill()
+        NSRect(x: 0, y: track.minY, width: r.width * 0.45, height: 3).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        let tick = NSRect(x: r.width * 0.68 - 1, y: 0, width: 2, height: r.height)
+        tick.insetBy(dx: -1.5, dy: 0).fill(using: .clear)
+        NSColor.white.setFill()
+        NSBezierPath(roundedRect: tick, xRadius: 1, yRadius: 1).fill()
+        return true
+    }
+
     func setupTray() {
         let item = NSCustomTouchBarItem(identifier: NSTouchBarItem.Identifier(App.trayId))
-        item.view = NSButton(title: "TBL", target: self, action: #selector(reapply))
+        let button = NSButton(image: Self.trayIcon, target: self, action: #selector(reapply))
+        button.setAccessibilityLabel("TouchBar Layers")
+        item.view = button
         trayItem = item
         PrivateTB.addTrayItem(item)
     }
@@ -344,7 +735,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             m.addItem(it)
         }
         m.addItem(.separator())
-        let q = NSMenuItem(title: "Quit (restore the standard Touch Bar)", action: #selector(quit), keyEquivalent: "q")
+        let q = NSMenuItem(title: L("Quit (restore the standard Touch Bar)"), action: #selector(quit), keyEquivalent: "q")
         q.target = self
         m.addItem(q)
         si.menu = m

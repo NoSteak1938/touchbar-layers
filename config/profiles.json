@@ -6,35 +6,6 @@
       "name": "AI",
       "items": [
         {
-          "type": "appIcon",
-          "app": "/Applications/ChatGPT.app",
-          "onTap": {
-            "action": "launchApp",
-            "app": "/Applications/ChatGPT.app"
-          },
-          "width": 36
-        },
-        {
-          "type": "quota",
-          "provider": "codex",
-          "onTap": {
-            "action": "openURL",
-            "url": "codex://"
-          },
-          "onLongPress": {
-            "action": "refreshQuota"
-          }
-        },
-        {
-          "type": "appIcon",
-          "app": "/Applications/Claude.app",
-          "onTap": {
-            "action": "launchApp",
-            "app": "/Applications/Claude.app"
-          },
-          "width": 36
-        },
-        {
           "type": "quota",
           "provider": "claude",
           "onTap": {
@@ -44,9 +15,14 @@
           "onLongPress": {
             "action": "refreshQuota"
           }
+        },
+        {
+          "type": "flexibleSpace"
+        },
+        {
+          "type": "miniStatus"
         }
-      ],
-      "fnTitle": "🤖 AI"
+      ]
     },
     {
       "id": "monitor",
@@ -80,41 +56,21 @@
           "type": "flexibleSpace"
         },
         {
-          "type": "value",
-          "label": "",
-          "source": "tempC",
-          "format": "temp",
-          "onTap": {
-            "action": "launchApp",
-            "app": "/System/Applications/Weather.app"
-          }
-        },
-        {
-          "type": "weatherIcon",
-          "onTap": {
-            "action": "launchApp",
-            "app": "/System/Applications/Weather.app"
-          }
-        },
-        {
-          "type": "clock"
+          "type": "miniStatus"
         }
-      ],
-      "fnTitle": "📊 Status"
+      ]
     },
     {
       "id": "system",
       "name": "System Controls",
       "native": true,
-      "systemMode": "fullControlStrip",
-      "fnTitle": "⚙️ System Controls"
+      "systemMode": "fullControlStrip"
     },
     {
       "id": "native",
       "name": "Native",
       "native": true,
-      "systemMode": "app",
-      "fnTitle": "📱 Native"
+      "systemMode": "app"
     },
     {
       "id": "workspace",
@@ -123,7 +79,6 @@
         {
           "type": "appIcon",
           "app": "/System/Library/CoreServices/Finder.app",
-          "width": 64,
           "onTap": {
             "action": "launchApp",
             "app": "/System/Library/CoreServices/Finder.app"
@@ -132,7 +87,6 @@
         {
           "type": "appIcon",
           "app": "/Applications/Safari.app",
-          "width": 64,
           "onTap": {
             "action": "launchApp",
             "app": "/Applications/Safari.app"
@@ -141,7 +95,6 @@
         {
           "type": "appIcon",
           "app": "/System/Applications/Mail.app",
-          "width": 64,
           "onTap": {
             "action": "launchApp",
             "app": "/System/Applications/Mail.app"
@@ -150,7 +103,6 @@
         {
           "type": "appIcon",
           "app": "/System/Applications/Calendar.app",
-          "width": 64,
           "onTap": {
             "action": "launchApp",
             "app": "/System/Applications/Calendar.app"
@@ -159,7 +111,6 @@
         {
           "type": "appIcon",
           "app": "/System/Applications/Notes.app",
-          "width": 64,
           "onTap": {
             "action": "launchApp",
             "app": "/System/Applications/Notes.app"
@@ -168,7 +119,6 @@
         {
           "type": "appIcon",
           "app": "/System/Applications/Reminders.app",
-          "width": 64,
           "onTap": {
             "action": "launchApp",
             "app": "/System/Applications/Reminders.app"
@@ -177,7 +127,6 @@
         {
           "type": "appIcon",
           "app": "/System/Applications/Utilities/Terminal.app",
-          "width": 64,
           "onTap": {
             "action": "launchApp",
             "app": "/System/Applications/Utilities/Terminal.app"
@@ -186,7 +135,6 @@
         {
           "type": "appIcon",
           "app": "/Applications/ChatGPT.app",
-          "width": 64,
           "onTap": {
             "action": "launchApp",
             "app": "/Applications/ChatGPT.app"
@@ -195,7 +143,6 @@
         {
           "type": "appIcon",
           "app": "/Applications/Claude.app",
-          "width": 64,
           "onTap": {
             "action": "launchApp",
             "app": "/Applications/Claude.app"
@@ -204,14 +151,18 @@
         {
           "type": "appIcon",
           "app": "/Applications/Google Chrome.app",
-          "width": 64,
           "onTap": {
             "action": "launchApp",
             "app": "/Applications/Google Chrome.app"
           }
+        },
+        {
+          "type": "flexibleSpace"
+        },
+        {
+          "type": "miniStatus"
         }
-      ],
-      "fnTitle": "📅 Apps"
+      ]
     }
   ]
 }

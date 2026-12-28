@@ -40,6 +40,7 @@ enum Paths {
     static let home = FileManager.default.homeDirectoryForCurrentUser
     static let support = home.appendingPathComponent("Library/Application Support/touchbar-layers", isDirectory: true)
     static let state = support.appendingPathComponent("state.json")
+    static let activity = support.appendingPathComponent("activity")
     static let quotaDir = home.appendingPathComponent("Library/Caches/touchbar-layers", isDirectory: true)
     static let quota = quotaDir.appendingPathComponent("quota.json")
     static var config: URL {
@@ -78,7 +79,7 @@ enum Actions {
         case "openURL":
             if let s = a.url, let u = URL(string: s) { NSWorkspace.shared.open(u) }
         case "refreshQuota":
-            // Restart the background collector: it polls right away (and keeps to the 5 min Claude limit itself).
+            // Restart the background collector: it polls right away.
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
             p.arguments = ["kickstart", "-k", "gui/\(getuid())/com.touchbarlayers.quota"]

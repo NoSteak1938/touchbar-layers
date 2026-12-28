@@ -3,7 +3,7 @@
 // Writes a cache; the widget (--widget) only reads the cache and never uses the network.
 //
 //   node ai-quota.mjs --once                 poll once and write the cache
-//   node ai-quota.mjs --daemon --interval 300
+//   node ai-quota.mjs --daemon --interval 180
 //   node ai-quota.mjs --widget claude|codex  JSON for a BTT Shell Script widget
 //   node ai-quota.mjs --json                 show the cache
 //
@@ -16,7 +16,7 @@ import { promises as fs, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  normalizeClaude, claudeStatuslineToUsage, claudeUsageText, claudeSignedOut, normalizeCodex, normalizeCodexBar, renderTile,
+  normalizeClaude, claudeStatuslineToUsage, claudeUsageText, claudeSignedOut, normalizeCodex, normalizeCodexBar, renderTile, pollDue,
 } from './lib/quota-core.mjs';
 import { SOURCES, parseSource, marketNeeds, parseSpot, parseFxRate, parseWeather, mergeField } from './lib/monitor-core.mjs';
 
@@ -24,6 +24,7 @@ const CACHE_DIR = path.join(os.homedir(), 'Library/Caches/touchbar-layers');
 const CACHE_FILE = path.join(CACHE_DIR, 'quota.json');
 const MONITOR_FILE = path.join(CACHE_DIR, 'monitor.json');
 const CLAUDE_STATUSLINE_FILE = path.join(CACHE_DIR, 'claude-statusline.json');
+const ACTIVITY_FILE = path.join(os.homedir(), 'Library/Application Support/touchbar-layers/activity');
 const CLAUDE_BIN = path.join(os.homedir(), '.local/bin/claude');
 const PROBE_DIR = path.join(os.homedir(), 'Library/Application Support/touchbar-layers/probe');
 const SETTINGS_FILE = new URL('./config/settings.json', import.meta.url);
@@ -36,13 +37,13 @@ const CODEX_FALLBACKS = [
 ];
 
 function parseArgs(argv) {
-  const a = { interval: 300, claudeSource: 'statusline', codexSource: 'app-server' };
+  const a = { interval: 180, claudeSource: 'statusline', codexSource: 'app-server' };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const next = () => argv[++i];
     if (k === '--once') a.once = true;
     else if (k === '--daemon') a.daemon = true;
-    else if (k === '--interval') a.interval = Math.max(300, Number(next()) || 300);
+    else if (k === '--interval') a.interval = Math.max(180, Number(next()) || 180);
     else if (k === '--widget') a.widget = next();
     else if (k === '--json') a.json = true;
     else if (k === '--claude-source') a.claudeSource = next();
@@ -121,8 +122,8 @@ async function fetchClaudeStatusline() {
   if (!windows.length) return { ok: false, error: 'no_windows', source: 'statusline' };
   return { ok: true, windows, source: 'statusline', fetchedAt: d.capturedAt };
 }
-async function statuslineMtime() {
-  try { return (await fs.stat(CLAUDE_STATUSLINE_FILE)).mtimeMs; } catch { return 0; }
+async function mtime(file) {
+  try { return (await fs.stat(file)).mtimeMs; } catch { return 0; }
 }
 
 // ---------- Codex: app-server JSON-RPC over stdio ----------
@@ -229,6 +230,9 @@ async function collectMonitor() {
     tempC: mergeField(prev.tempC, wx?.tempC ?? null, now),
     weatherCode: mergeField(prev.weatherCode, wx?.code ?? null, now),
     isDay: mergeField(prev.isDay, wx?.isDay ?? null, now),
+    maxC: mergeField(prev.maxC, wx?.maxC ?? null, now),
+    minC: mergeField(prev.minC, wx?.minC ?? null, now),
+    rain: mergeField(prev.rain, wx?.rain ?? null, now),
     weatherPlace: w.name ?? null,
     updatedAt: new Date(now).toISOString(),
   });
@@ -238,6 +242,9 @@ async function collectMonitor() {
   await fs.rename(tmp, MONITOR_FILE);
   return out;
 }
+
+// The meter shows only while one of the apps is open (the Touch Bar app asks for a poll as soon as one opens).
+const assistantOpen = async () => (await run('/usr/bin/pgrep', ['-ax', 'Claude|ChatGPT|Codex'])).code !== 1;
 
 // ---------- loop ----------
 async function collect(args) {
@@ -290,7 +297,7 @@ function summary(cache) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
-    console.log('usage: ai-quota.mjs --once | --daemon [--interval 300] | --widget claude|codex | --json');
+    console.log('usage: ai-quota.mjs --once | --daemon [--interval 180] | --widget claude|codex | --json');
     return;
   }
   if (args.widget) {
@@ -305,13 +312,21 @@ async function main() {
   if (args.json) { console.log(JSON.stringify(await readCache(), null, 2)); return; }
   if (args.daemon) {
     // Full poll once per interval; the Claude status line file is checked every 15 s (it is local, no network needed).
-    let seen = await statuslineMtime();
+    let seen = await mtime(CLAUDE_STATUSLINE_FILE);
+    let last = null;
     for (;;) {
-      try { await collect(args); } catch (e) { console.error(new Date().toISOString(), 'collect failed:', e?.message); }
+      // `claude -p /usage` starts the whole of Claude Code, so it waits while nothing changes or both apps are closed.
+      try {
+        const now = Date.now();
+        if (pollDue(last, now, await mtime(ACTIVITY_FILE)) && await assistantOpen()) {
+          const before = (await readCache()).providers;
+          last = { at: now, before, after: (await collect(args)).providers };
+        } else await collect({ ...args, only: 'monitor' });
+      } catch (e) { console.error(new Date().toISOString(), 'collect failed:', e?.message); }
       const until = Date.now() + args.interval * 1000;
       while (Date.now() < until) {
         await new Promise((r) => setTimeout(r, 15_000));
-        const m = await statuslineMtime();
+        const m = await mtime(CLAUDE_STATUSLINE_FILE);
         if (args.claudeSource === 'statusline' && m !== seen) {
           seen = m;
           // Only the local status line file here: `claude -p /usage` starts Claude Code, so it runs once per interval.

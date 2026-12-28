@@ -48,3 +48,8 @@ test('a poll error keeps the previous value and does not clear it', () => {
   assert.equal(bad.error, 'fetch_failed');
   assert.equal(mergeField(null, null, 0).value, null);
 });
+
+test('weather: today forecast', () => {
+  const daily = { temperature_2m_max: [28.4], temperature_2m_min: [18], precipitation_probability_max: [10] };
+  assert.deepEqual(parseWeather({ current: { temperature_2m: 23, weather_code: 0, is_day: 0 }, daily }), { tempC: 23, code: 0, isDay: 0, maxC: 28.4, minC: 18, rain: 10 });
+});

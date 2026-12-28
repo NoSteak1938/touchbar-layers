@@ -22,13 +22,14 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
     func start() {
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyKilometer
-        manager.distanceFilter = 5000
         log("location: status \(manager.authorizationStatus.rawValue)")
         if manager.authorizationStatus == .notDetermined { manager.requestAlwaysAuthorization() }
-        manager.startUpdatingLocation()
-        // Refresh every 30 minutes in case the system did not report a change.
-        timer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in self?.manager.requestLocation() }
+        // One reading at a time (the first when macOS reports the permission), not a constant watch: the weather does not need more.
+        timer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in self?.refresh() }
+        timer?.tolerance = 60
     }
+
+    func refresh() { if manager.authorizationStatus == .authorizedAlways { manager.requestLocation() } }
 
     func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocation]) {
         guard let l = locs.last else { return }
@@ -54,10 +55,12 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
 
     func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {
         log("location error: \(error.localizedDescription)")
+        // No network yet, as right after waking up.
+        if (error as? CLError)?.code == .locationUnknown { DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak self] in self?.refresh() } }
     }
 
     func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
         log("location: authorization \(m.authorizationStatus.rawValue)")
-        if m.authorizationStatus == .authorizedAlways { m.startUpdatingLocation() }
+        refresh()
     }
 }

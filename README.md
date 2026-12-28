@@ -1,195 +1,233 @@
 # TouchBar Layers
 
-English · [Русский](README.ru.md)
+Your Claude and ChatGPT (Codex) limits on the Touch Bar, plus what they're doing right now and buttons to approve or deny what they ask for.
 
-### Your ChatGPT Codex and Claude limits, live on your MacBook's Touch Bar.
+![The bar filling up, Claude working, an approval, ChatGPT taking over, an error and a full context](docs/screens/demo.gif)
 
-Finally a good use for the Touch Bar: see how much of your Codex and Claude subscription is left and when it resets, at a glance, without opening a single settings page.
-Hold <kbd>Fn</kbd> to flip to a few more handy layers: a status strip, an app dock, or the stock macOS controls.
+This is a fork of [Genesius001/touchbar-layers](https://github.com/Genesius001/touchbar-layers), which did the hard part: getting the limits and drawing on the Touch Bar. I gave the whole app a new look and added the activity, the approvals and the rest of what's below. If you'd rather see percent *left*, in color, go with the original.
 
-Free and open source. No paid tools, no Keychain access, no tokens touched.
+The pictures here use made-up numbers.
 
-![TouchBar Layers on a MacBook Pro: Codex and Claude limits on the Touch Bar](docs/screens/touchbar-photo-wide.jpg)
+- [Reading the bar](#reading-the-bar)
+- [Gestures](#gestures)
+- [What the words mean](#what-the-words-mean)
+- [Approving from the Touch Bar](#approving-from-the-touch-bar)
+- [What you need](#what-you-need)
+- [Install](#install)
+- [Permissions](#permissions)
+- [Good to know](#good-to-know)
+- [Make it yours](#make-it-yours)
+- [Privacy](#privacy)
+- [Uninstall](#uninstall)
 
----
+## Reading the bar
 
-## Why
+![The parts of the meter: assistant, used so far, time marker, reset, weekly window](docs/screens/anatomy.png)
 
-If you live in Codex and Claude Code, the question you ask most often is *"how much do I have left, and when does it reset?"* The answer is buried in settings pages. TouchBar Layers puts it on the one screen that is always visible and otherwise mostly idle.
+The bar fills up as you use your limit. The small white line is the clock: it shows how much of the 5 hours (or 7 days) has gone by. Compare the two and you know if you're going too fast.
 
-## The main layer: AI limits
+![On pace, too fast, and above 80%](docs/screens/pace.png)
 
-![Close-up of the AI layer on the Touch Bar](docs/screens/touchbar-photo-close.jpg)
+If a number has a `~` in front and the bar turns gray, the data is more than 30 minutes old. `N/A` means there's no data yet.
 
-![AI layer screenshot](docs/screens/ai.png)
+## Gestures
 
-- **Every window** each provider reports: Claude 5‑hour and weekly, Codex weekly (and 5‑hour on plans that have it).
-- **Percent left**, never "used", with a bar and the time until the window resets.
-- **Colour by state** and a **stale marker** when data is old, so the numbers never lie.
-- Tap a logo to open ChatGPT or Claude; long‑press a tile to refresh now.
+![Where to tap, swipe and hold](docs/screens/gestures.png)
 
-## More layers
-
-| Fn button | What the Touch Bar shows |
+| Do this | And this happens |
 |---|---|
-| 🤖 **AI** | Remaining Codex and Claude limits per window: percent **left**, a bar, time until reset, colour by state |
-| 📊 **Status** | Crypto and currency rates of your choice (BTC and EUR/USD by default) · VPN state, free disk space, battery (only when unplugged) · outside temperature, weather icon, clock |
-| ⚙️ **System Controls** | The stock macOS Control Strip (brightness, volume, media) |
-| 📱 **Native** | The stock buttons of the frontmost app |
-| 📅 **Apps** | Large app icons, tap to launch |
+| Tap the meter | Opens the app of the assistant on screen |
+| Hold the meter | Fetches fresh numbers now |
+| Tap or swipe the 7d area | Switches between weekly use and context |
+| Tap or swipe the right corner | Next page: time, date, forecast |
+| Hold both ends at once, half a second | Switches the font |
+| Tap ✕ | Closes the bar. A small usage bar icon stays in the Control Strip |
+| Tap that icon | Brings the bar back |
 
-![Status layer](docs/screens/status.png)
-![Apps layer](docs/screens/apps.png)
+Whatever you choose is remembered.
 
-### The AI tile, decoded
+![The usage bar icon in the Control Strip](docs/screens/tray.png)
 
-```
- [logo]  5h  83% ━━━━━━━░░  3h 20m     7d  80% ━━━━━━━░░  2d 14h
-          │    │    │          └ time until this window resets
-          │    │    └ remaining share of the window
-          │    └ percent left (never "used")
-          └ window length, taken from the provider
-```
+### Weekly use or context
 
-| Colour | Remaining |
+![Weekly use, context, and context above 80%](docs/screens/context.png)
+
+Context is how full the last conversation is, measured against the point where Claude Code compacts it. It shows up after Claude's first answer. If the one you're *not* looking at goes above 80%, it takes over for 5 seconds and then goes away. It does that once, so it won't nag you.
+
+Codex doesn't report its context, so for ChatGPT this spot is always weekly use.
+
+### Right corner
+
+![Temperature and time, date and time, forecast](docs/screens/corner.png)
+
+### Font
+
+![The meter in SF Mono and in SF Sans](docs/screens/fonts.png)
+
+Put one finger on the 5h meter and another on the clock, and hold. The bar fades out and comes back in the other font. It works on the Status and Apps layers too: hold the first tile and the clock.
+
+## What the words mean
+
+While the assistant works, the 7d area tells you what it's doing and for how long.
+
+| On the bar | Meaning |
 |---|---|
-| 🟢 green | > 60 % |
-| 🟡 yellow | 30–60 % |
-| 🟠 orange | 10–30 % |
-| 🔴 red | < 10 % |
-| ⚪ grey + `~` | data is stale; the last known value is kept |
+| <img src="docs/screens/state-thinking.png" width="300" alt="Thinking, 12 seconds"> | Working. You'll also see Reading, Editing, Running, Searching and Delegating |
+| <img src="docs/screens/state-controlling.png" width="300" alt="Controlling, with an orange dot"> | It's using your screen or your Chrome. The dot pulses until it stops |
+| <img src="docs/screens/state-yourturn.png" width="300" alt="Your turn"> | It asked you something, or has a plan for you to read |
+| <img src="docs/screens/state-approve.png" width="300" alt="Run, with approve and deny buttons"> | It wants permission |
+| <img src="docs/screens/state-done.png" width="300" alt="Done, 25 seconds"> | Finished. Goes away after 5 seconds |
+| <img src="docs/screens/state-error.png" width="300" alt="Error"> | The turn failed. **Limit reached** looks the same |
+| <img src="docs/screens/state-closed.png" width="170" alt="Two buttons, one with the Claude icon and one with the ChatGPT icon"> | Both apps are closed. Tap one to open it, or to get it if it isn't on your Mac |
 
-If there has never been any data the tile says `N/A`. It never pretends you have 100 %.
+With both assistants in use, an icon shows which one you're looking at. The bar follows whichever did something last.
 
-## Requirements
+![Claude with an orange accent, ChatGPT with a green one](docs/screens/assistants.png)
 
-- MacBook Pro with a Touch Bar, Apple Silicon or Intel, macOS 15 (developed on 15.8 / M1, also tested on Intel MacBook Pros from 2018 and 2020). The installer detects the chip and builds for it (`TBL_ARCH=arm64|x86_64|universal` overrides); release downloads are universal.
-- Command Line Tools for Xcode (`xcode-select --install`): they provide `/usr/bin/python3`, and `swiftc` when you build from source.
-- Node.js 18+ (from nodejs.org, Homebrew, or anywhere on your `PATH`; or set `TBL_NODE=/path/to/node`).
-- For Codex limits: the ChatGPT desktop app or the `codex` CLI, signed in.
-- For Claude limits: the Claude desktop app (it ships Claude Code) and a one‑time sign‑in to Claude Code in Terminal.
+## Approving from the Touch Bar
+
+When Claude Code or Codex asks for permission, ✓ and ✕ appear next to a word that says what for: Run, Edit, Read, Web and so on.
+
+- ✓ allows it **once**. It never creates an "always allow" rule.
+- ✕ denies it, and the assistant is told so.
+- You can still answer on screen. If you do, the buttons go away.
+- Nothing is ever approved by itself. If you don't touch the bar for 5 minutes, the buttons give up and the question on screen is all that's left.
+- The buttons ignore taps for the first 0.7 seconds, in case one appears right under your finger.
+- With more than one request waiting you'll see `1/2`.
+
+The bar tells you the *kind* of action, not the details. If you're not sure what you'd be allowing, read it on screen first.
+
+## What you need
+
+- A MacBook Pro with a Touch Bar, Apple Silicon or Intel, on macOS 15 or later
+- [Node.js](https://nodejs.org) 18 or newer
+- Xcode Command Line Tools: `xcode-select --install`
+- For Claude: the Claude desktop app and a Pro or Max plan
+- For ChatGPT: the ChatGPT desktop app (or the Codex one), signed in
+
+You can use just one of the two.
+
+I built and use this on a 13-inch M2 on macOS 15.4. **The Codex activity and buttons have only been tested with simulated events so far**, so if you use Codex, I'd love to hear how it goes. Same for Intel Macs.
 
 ## Install
 
-**From the latest release** (prebuilt app, no Swift build):
-
 ```bash
-cd ~/Downloads
-curl -fLO https://github.com/Genesius001/touchbar-layers/releases/latest/download/touchbar-layers.zip
-unzip -oq touchbar-layers.zip && cd touchbar-layers && ./scripts/install.sh
-```
-
-The prebuilt app is ad‑hoc signed but not notarized by Apple. Downloading with `curl` as above works as is; if you download the zip in a browser instead, macOS may refuse to start the app, so use the commands above or build from source.
-
-**From source:**
-
-```bash
-git clone https://github.com/Genesius001/touchbar-layers.git
+git clone https://github.com/NoSteak1938/touchbar-layers.git
 cd touchbar-layers
 ./scripts/install.sh
 ```
 
 Then, once:
 
-1. **Enable the Fn buttons.** System Settings → General → Login Items & Extensions → Extensions → Quick Actions → **Touch Bar**, tick the five buttons. macOS does not allow apps to do this for you.
-   The installer registers the buttons itself, but macOS still requires this one manual tick for buttons it has not seen before. If a button is missing from the Fn menu, this is the place to check.
-2. **Sign in to Claude Code once** (only for Claude limits): run `~/.local/bin/claude` in Terminal, with a Claude Pro or Max subscription. Claude's limits show `N/A` until you have signed in.
-3. **Allow location** when macOS asks (only for local weather). Coordinates are rounded to 0.1° (about 11 km), saved locally, and sent in that rounded form to Open‑Meteo to fetch the forecast. Setting `"location": {"auto": false}` turns off location detection; the coordinates of the city you set in `settings.json` are then sent instead. To send nothing at all, remove the temperature and weather tiles from the Status layer.
+1. **Sign in to Claude Code.** Run `~/.local/bin/claude` in Terminal and follow the steps. Until then, and whenever the sign-in expires, the bar says **Sign in to Claude Code**.
+2. **Turn on the activity and the buttons.** This is a separate step because it adds hooks to your Claude Code and Codex settings:
 
-Running `install.sh` again updates everything in place. It keeps your own `profiles.json` and `settings.json` and your Fn checkboxes (as long as the button titles stay the same). Use `./scripts/install.sh --reset-profiles` to go back to the default layout.
+   ```bash
+   node scripts/approvals.mjs on
+   ```
+
+   Add `claude` or `codex` at the end to do only one. A copy of your settings is saved next to the original first. Codex also needs you to open `/hooks` and trust the new ones. To undo it, run the same thing with `off`.
+
+Want to see everything without waiting for it to happen? This plays a tour with fake data and then puts the bar back:
+
+```bash
+node scripts/demo.mjs          # everything
+node scripts/demo.mjs video    # the 40-second version, good for filming
+```
+
+To update, pull and run `./scripts/install.sh` again. Your layout and settings stay as they are. If you use the buttons, run `approvals.mjs on` again too.
+
+Coming from the original? The installer removes its <kbd>Fn</kbd> menu and gives the key back the way you had it.
+
+## Permissions
+
+| What | Why | Do you need it? |
+|---|---|---|
+| Location | Local temperature and forecast. macOS asks the first time | No. Say no and you get the city in `settings.json`, which is Cupertino until you change it |
+| Hooks in Claude Code and Codex | Tells the bar what's going on and carries your ✓ or ✕ | Only for activity and buttons |
+
+It doesn't ask for Accessibility, Screen Recording, Full Disk Access or your Keychain.
+
+The installer also adds two things that start when you log in (the app and the collector that fetches the numbers) and a status line for Claude Code. If you already have a status line, yours stays.
+
+macOS may ask for your location again after an update. That's because the app is built on your Mac and isn't signed with a paid Apple certificate.
+
+## Good to know
+
+- **The desktop app has to be open** for the meter to show, even if you only use Claude Code in Terminal. With both apps closed you get two buttons to open them.
+- Numbers refresh every 3 minutes while you're using them up, and about every 20 when nothing changes. Claude Code in Terminal reports its own as it works, so those can move sooner. With both apps closed, nothing is checked until you open one.
+- The limits cover your whole account, including the web and your other devices.
+- The bar speaks English, Portuguese or Spanish, following your Mac's first language.
+- The <kbd>Fn</kbd> key is yours. What it shows on the Touch Bar is up to you, in System Settings → Keyboard → Touch Bar Settings.
+- If you turn on *Reduce motion* in macOS, the light sweep and the wipe between assistants go away.
+- Drawing on the whole Touch Bar takes a private Apple API, the same one MTMR and Pock use. It works on macOS 15, but an update could break it.
+
+## Make it yours
+
+Your files are in `~/Library/Application Support/touchbar-layers/`. After editing, switch to another layer and back, from the menu bar.
+
+**Follow ChatGPT by default.** In `profiles.json`, find the `quota` item and change it to:
+
+```json
+{
+  "type": "quota",
+  "provider": "codex",
+  "onTap": { "action": "launchApp", "app": "/Applications/ChatGPT.app" },
+  "onLongPress": { "action": "refreshQuota" }
+}
+```
+
+**Set the city yourself.** In `settings.json`:
+
+```json
+{
+  "location": { "auto": false },
+  "weather": { "name": "Lisbon", "lat": 38.72, "lon": -9.14 }
+}
+```
+
+### Other layers
+
+To switch, use the **TB** menu at the top of the screen. It shows the layer you're on, like **TB·AI**. The layers come from the original project, with a general style update so they all match: same font, same grays, weather and time in the same corner.
+
+| Layer | What it shows |
+|---|---|
+| AI | Everything described above |
+| Status | Prices and exchange rates, VPN (green when it's on), disk space, battery (when unplugged), weather and time |
+| Apps | Your apps, one tap away, with weather and time |
+| System Controls | Apple's brightness, volume and media keys |
+| Native | The usual buttons of the app you're in |
+
+You can add, remove and reorder tiles in `profiles.json`. The types are `quota`, `miniStatus`, `appIcon`, `value`, `clock`, `vpn`, `disk`, `battery`, `weatherIcon`, `text` and `flexibleSpace`. A `value` tile takes `crypto:ETH` or `fx:EUR/USD` as its `source`. To go back to the default layout, run `./scripts/install.sh --reset-profiles`.
+
+## Privacy
+
+- **Your sign-ins aren't touched.** Claude's numbers come from Claude Code's own `/usage` command, and Codex's from its local app server. Checking them doesn't use up your limit.
+- **Your conversations stay put.** The hooks send the bar the name of the tool, the session's ID, how many tokens are in use and a short fingerprint of the request. Not your prompts, not your code. It all goes through a local socket only your user can open.
+- **Weather** sends your location to [Open-Meteo](https://open-meteo.com), rounded to about 11 km.
+- **Prices** on the Status layer come from Coinbase and open.er-api.com, and only for the tiles you have.
 
 ## Uninstall
 
 ```bash
-./scripts/uninstall.sh --dry-run   # show what would be removed
-./scripts/uninstall.sh             # remove everything
+./scripts/uninstall.sh --dry-run   # just shows what it would remove
+./scripts/uninstall.sh
 ```
 
-Rollback restores your original Touch Bar and Fn settings (saved on first install), removes only the Fn buttons this project created (tracked in `quick-actions.json`), background agents, the app, its settings, cache and logs, the Claude Code status line hook and the `claude` shim. It does not touch Node.js, your Claude Code sign‑in, or the location permission (System Settings → Privacy & Security → Location Services).
+Your original Touch Bar settings come back, and the hooks, the status line and the app go away. Node.js and your sign-ins stay.
 
-## How it works
-
-```
-                 ┌──────────────── Fn menu (Quick Actions) ───────────────┐
-                 │  🤖 AI   📊 Status   ⚙️ System   📱 Native   📅 Apps  │
-                 └───────────────────────┬────────────────────────────────┘
-                                         │ tbl-switch.sh <id> → state.json + Darwin notification
-                                         ▼
-   ai-quota.mjs (Node, every 5 min) ──► ~/Library/Caches/touchbar-layers/*.json ──► TouchBarLayers.app (Swift)
-     • Codex: codex app-server                    ▲                                  draws the layer with the
-     • BTC / FX / weather                         │                                  private Touch Bar API
-     • Claude: claude -p /usage                  │
-   Claude Code (while you use it) ────────────────┘ status line → rate_limits only, between the checks
-```
-
-- **Profile switching.** Each layer is an Automator Quick Action shown in the Fn menu. It writes the active profile to `state.json` and posts a Darwin notification; the app redraws instantly. System Controls and Native switch the stock Touch Bar presentation mode instead of drawing anything.
-- **Codex.** `ai-quota.mjs` talks to the local `codex app-server` over JSON‑RPC (`account/rateLimits/read`). The account id in the response is discarded.
-- **Claude.** Every 5 minutes `ai-quota.mjs` runs `claude -p /usage`, which reports the whole account, including claude.ai and your other devices, and uses no tokens. It starts Claude Code without a window and exits; if its text cannot be read, the last known numbers stay. Between these checks, Claude Code passes `rate_limits` (5‑hour and 7‑day, percent used and reset time) to its status line command. The status line script saves **only** those numbers, so they update at once while you use Claude Code. TouchBar Layers reads and stores no sign-in tokens.
-- **Status data.** Crypto prices from Coinbase, exchange rates from open.er-api.com, weather from Open‑Meteo. All free, no API keys. Only the pairs that appear as tiles in your layout are requested.
-- **No flicker.** Tiles update in place; during a refresh the previous values stay until new ones arrive.
-
-### Customize your layers
-
-Your own copies live in `~/Library/Application Support/touchbar-layers/`. Updates never overwrite them (`install.sh --reset-profiles` restores the defaults). After editing, switch to another layer and back with <kbd>Fn</kbd> to apply; new market tiles get their first value within five minutes.
-
-**`profiles.json`** lists the layers and the tiles on each. Tile types: `quota`, `appIcon`, `value`, `clock`, `vpn`, `disk`, `battery`, `weatherIcon`, `flexibleSpace`, `text`. Every tile can have `onTap` and `onLongPress` actions (`launchApp`, `openURL`, `refreshQuota`, `switchProfile`).
-
-Rates and prices are `value` tiles. Put any pair in `source`:
-
-```json
-{ "type": "value", "label": "ETH",     "source": "crypto:ETH",  "format": "usd"  },
-{ "type": "value", "label": "EUR/USD", "source": "fx:EUR/USD",  "format": "rate" },
-{ "type": "value", "label": "USD/JPY", "source": "fx:USD/JPY",  "format": "rate" }
-```
-
-- `crypto:<SYMBOL>` is the USD price of any coin Coinbase lists, `fx:<BASE>/<QUOTE>` any pair of ISO currency codes.
-- `format`: `usd` shows `$48.5K`, `rate` shows `1.09`, `temp` shows `30°C` or `86°F`, following your region settings. The clock follows the system 12/24-hour format.
-- Add apps to the Apps layer with `{ "type": "appIcon", "app": "/Applications/Slack.app", "width": 64, "onTap": { "action": "launchApp", "app": "/Applications/Slack.app" } }`. Apps that are not installed are skipped.
-- `flexibleSpace` pushes the tiles around it apart, which is how the Status layer gets its left, centre and right groups.
-
-**`settings.json`** controls weather: `"location": {"auto": true}` to follow your Mac's location, or `"auto": false` with a fixed `"weather": {"name": "Berlin", "lat": 52.52, "lon": 13.41}`.
-
-## Privacy and costs, honestly
-
-- **Keychain is never touched.** Earlier designs read the Claude OAuth token; this project deliberately does not.
-- **No prompts are sent to Claude.** The limits come from Claude Code's own `/usage` command and status line, so showing them uses none of your quota.
-- **Only official endpoints and local CLIs** for Codex and Claude.
-- **Weather needs a location.** With automatic location on (the default), your coordinates rounded to 0.1° are sent to Open‑Meteo; with it off, the coordinates of the city in `settings.json` are sent. Remove the weather tiles to send none. Market data requests (Coinbase, open.er-api.com) contain no personal data.
-- **An existing Claude Code status line is left alone.** The installer does not replace it. Claude's limits then update every 5 minutes.
-- Caches are written with mode `0600` and contain only percentages, reset times and public prices.
-
-## Caveats
-
-- **Private API.** Custom layers use Apple's private `DFRFoundation` framework (the same approach as MTMR and Pock). It works on macOS 15 but may break in a future release. No SIP changes, no code injection.
-- **Fn button order** is decided by macOS (it sorts by title) and cannot be set by the app.
-- **Quick Action latency.** macOS takes about a second to run a Quick Action, so very fast consecutive switches can be dropped.
-- **Ad‑hoc signing.** The app is built locally and signed ad hoc. After a rebuild macOS may ask for the location permission again.
-- Code comments and installer messages are partly in Russian. Translations are welcome.
-
-## Development
+## Working on it
 
 ```bash
-~/.local/node/bin/node --test test/*.test.mjs   # unit tests for the data layer (Node 18+)
-./scripts/build-app.sh                       # build the Swift app into build/
-~/.local/node/bin/node ai-quota.mjs --once   # one collection pass, prints a summary
+node --test test/*.test.mjs
+swiftc app/Sources/Activity.swift test/activity/main.swift -o /tmp/activity-test && /tmp/activity-test
+./scripts/build-app.sh
 ```
 
-Project layout:
+The app is in `app/Sources`, the part that fetches the numbers is `ai-quota.mjs` and `lib`, and the hook is `scripts/approve-hook.mjs`. See [CONTRIBUTING](CONTRIBUTING.md) before sending a pull request.
 
-```
-app/Sources/        Swift app: private Touch Bar wrapper, layers, tiles
-ai-quota.mjs        collector daemon (Codex, Claude, market data, weather)
-lib/                pure functions, covered by tests
-scripts/            install, uninstall, Quick Action generator, Claude Code status line
-config/             default profiles and settings
-```
+## Credits
 
-## Contributing
+Thanks to [Genesius001](https://github.com/Genesius001) and everyone who contributed to the [original](https://github.com/Genesius001/touchbar-layers). [MIT license](LICENSE), same as theirs.
 
-Issues and pull requests are welcome, especially new tile types, other AI providers, English translations of comments and messages, and testing on other Touch Bar Macs.
-
-## License
-
-[MIT](LICENSE)
-
-*Not affiliated with Apple, OpenAI or Anthropic. ChatGPT, Codex, Claude and Touch Bar are trademarks of their respective owners.*
+Not affiliated with Apple, Anthropic or OpenAI. Claude, ChatGPT, Codex and Touch Bar belong to their owners.

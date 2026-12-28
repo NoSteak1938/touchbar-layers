@@ -41,7 +41,7 @@ enum MonitorData {
     }
 }
 
-// "USD/RUB 83.54": small caption, large value.
+// "USD/RUB 83.54": the caption is dimmer than the value, as on the main layer.
 final class ValueView: NSStackView {
     let label = NSTextField(labelWithString: "")
     let value = NSTextField(labelWithString: "")
@@ -56,9 +56,9 @@ final class ValueView: NSStackView {
         spacing = 5
         alignment = .centerY
         label.stringValue = text
-        label.font = .systemFont(ofSize: 11, weight: .medium)
-        label.textColor = NSColor(white: 1, alpha: 0.55)
-        value.font = .monospacedDigitSystemFont(ofSize: 16, weight: .semibold)
+        label.font = tileFont
+        label.textColor = timeGray
+        value.font = tileFont
         if !text.isEmpty { addArrangedSubview(label) }
         addArrangedSubview(value)
     }
@@ -66,11 +66,11 @@ final class ValueView: NSStackView {
 
     func update(_ data: [String: MonitorField], now: Date = Date()) {
         guard let f = data[source], let v = f.value else {
-            set("N/A", .systemGray); return
+            set("N/A", timeGray); return
         }
         let age = QuotaLogic.date(f.fetchedAt).map { now.timeIntervalSince($0) } ?? .infinity
         let stale = age > MonitorData.staleAfter
-        set((stale ? "~" : "") + MonitorData.format(v, fmt), stale ? .systemGray : .white)
+        set((stale ? "~" : "") + MonitorData.format(v, fmt), stale ? timeGray : tileGray)
     }
 
     private func set(_ s: String, _ c: NSColor) {
@@ -83,8 +83,8 @@ final class ClockView: NSTextField {
     private let f: DateFormatter = { let f = DateFormatter(); f.locale = .autoupdatingCurrent; f.timeStyle = .short; return f }()
     convenience init() {
         self.init(labelWithString: "")
-        font = .monospacedDigitSystemFont(ofSize: 22, weight: .semibold)
-        textColor = .white
+        font = tileFont
+        textColor = tileGray
     }
     func update(now: Date = Date()) {
         let s = f.string(from: now)
@@ -122,7 +122,7 @@ enum VPNState {
 final class VPNView: NSTextField {
     convenience init() {
         self.init(labelWithString: "VPN")
-        font = .systemFont(ofSize: 14, weight: .bold)
+        font = tileFont
     }
     func update(on: Bool) {
         let c = on ? NSColor.systemGreen : NSColor(white: 1, alpha: 0.18)
@@ -148,20 +148,52 @@ enum Battery {
     }
 }
 
-final class BatteryView: NSTextField {
-    convenience init() {
-        self.init(labelWithString: "")
-        font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+// A small symbol and a number.
+class SymbolView: NSStackView {
+    fileprivate let icon = NSImageView()
+    fileprivate let label = NSTextField(labelWithString: "")
+
+    init(width: CGFloat) {
+        super.init(frame: .zero)
+        orientation = .horizontal
+        spacing = 5
+        icon.contentTintColor = timeGray
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.widthAnchor.constraint(equalToConstant: width).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 14).isActive = true
+        label.font = tileFont
+        addArrangedSubview(icon)
+        addArrangedSubview(label)
     }
+    required init?(coder: NSCoder) { fatalError() }
+
+    fileprivate func set(_ text: String, _ color: NSColor) {
+        if label.stringValue != text { label.stringValue = text }
+        if label.textColor != color { label.textColor = color }
+    }
+}
+
+final class BatteryView: SymbolView {
+    private var level = -1
+
+    init() { super.init(width: 20) }
+    required init?(coder: NSCoder) { fatalError() }
+
     func update() {
         let s = Battery.status()
-        let hide = !s.onBattery || s.percent == nil
-        if isHidden != hide { isHidden = hide }
-        guard let p = s.percent, !hide else { return }
-        let text = "▮ \(p)%"
-        if stringValue != text { stringValue = text }
-        let c: NSColor = p < 10 ? .systemRed : p < 20 ? .systemOrange : .white
-        if textColor != c { textColor = c }
+        show(s.onBattery ? s.percent : nil)
+    }
+
+    // Hides the contents and not itself, so that the place closes too.
+    func show(_ percent: Int?) {
+        for v in [icon, label] where v.isHidden != (percent == nil) { v.isHidden = percent == nil }
+        guard let p = percent else { return }
+        let l = Int((Double(p) / 25).rounded()) * 25
+        if l != level {
+            level = l
+            icon.image = NSImage(systemSymbolName: "battery.\(l)", accessibilityDescription: L("battery"))
+        }
+        set("\(p)%", p < 10 ? .systemRed : p < 20 ? .systemOrange : tileGray)
     }
 }
 
@@ -170,9 +202,9 @@ final class WeatherIconView: NSImageView {
     convenience init() {
         self.init(frame: .zero)
         imageScaling = .scaleProportionallyUpOrDown
-        contentTintColor = NSColor(white: 1, alpha: 0.75)
-        widthAnchor.constraint(equalToConstant: 22).isActive = true
-        heightAnchor.constraint(equalToConstant: 22).isActive = true
+        contentTintColor = tileGray
+        widthAnchor.constraint(equalToConstant: 16).isActive = true
+        heightAnchor.constraint(equalToConstant: 16).isActive = true
     }
 
     static func symbol(code: Int?, day: Bool) -> String? {
@@ -213,32 +245,19 @@ enum Disk {
     }
 }
 
-final class DiskView: NSStackView {
-    private let icon = NSImageView()
-    private let label = NSTextField(labelWithString: "")
+final class DiskView: SymbolView {
     private var lastCheck = Date.distantPast
 
-    convenience init() {
-        self.init(frame: .zero)
-        orientation = .horizontal
-        spacing = 4
-        icon.image = NSImage(systemSymbolName: "internaldrive", accessibilityDescription: nil)
-        icon.contentTintColor = NSColor(white: 1, alpha: 0.75)
-        icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 18).isActive = true
-        label.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
-        addArrangedSubview(icon)
-        addArrangedSubview(label)
+    init() {
+        super.init(width: 15)
+        icon.image = NSImage(systemSymbolName: "internaldrive", accessibilityDescription: L("disk"))
     }
+    required init?(coder: NSCoder) { fatalError() }
 
     func update() {
         guard Date().timeIntervalSince(lastCheck) >= 30 else { return } // check the disk at most once every 30 s
         lastCheck = Date()
         guard let b = Disk.freeBytes() else { return }
-        let text = Disk.format(b)
-        if label.stringValue != text { label.stringValue = text }
-        let c: NSColor = b <= 3_000_000_000 ? .systemRed : .white  // red only at 3 GB or less
-        if label.textColor != c { label.textColor = c }
+        set(Disk.format(b), b <= 3_000_000_000 ? .systemRed : tileGray)  // red only at 3 GB or less
     }
 }

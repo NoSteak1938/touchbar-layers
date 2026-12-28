@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   windowLabel, normalizeCodex, normalizeClaude, normalizeCodexBar, claudeUsageText, claudeSignedOut, colorFor,
   formatDuration, providerState, windowExpired, renderTile, nextBackoff, mayRequest,
-  MIN_INTERVAL_MS, MAX_BACKOFF_MS,
+  MIN_INTERVAL_MS, MAX_BACKOFF_MS, pollDue,
 } from '../lib/quota-core.mjs';
 
 const NOW = Date.parse('2026-12-08T16:00:00Z');
@@ -193,4 +193,19 @@ test('statusline rate_limits → Claude windows with the amount left', () => {
   const { windows } = normalizeClaude(u);
   assert.equal(windows.length, 2);
   assert.deepEqual(claudeStatuslineToUsage({}), {});
+});
+
+test('limits are asked for only when they may have changed', () => {
+  const min = 60_000, at = Date.parse('2026-01-01T12:00:00Z');
+  const p = (usedPercent, more = {}, resetsAt = '2026-01-01T15:00:00Z') => ({ claude: { windows: [{ usedPercent, resetsAt }], error: null, ...more } });
+  const last = (before, after) => ({ at, before, after });
+  const still = last(p(36), p(36));
+  assert.equal(pollDue(null, at), true, 'first time');
+  assert.equal(pollDue(still, at + 3 * min, at - min), false, 'nothing happened');
+  assert.equal(pollDue(still, at + 20 * min), true, 'at most 20 minutes');
+  assert.equal(pollDue(still, at + 3 * min, at + min), true, 'an assistant worked');
+  assert.equal(pollDue(last(p(36), p(37)), at + 3 * min), true, 'numbers moving');
+  assert.equal(pollDue(last(p(36), p(36, {}, '2026-01-01T12:02:00Z')), at + 3 * min), true, 'limit reset');
+  assert.equal(pollDue(last(p(36), p(36, { error: 'no_answer' })), at + 3 * min), true, 'failed');
+  assert.equal(pollDue(last(p(36), p(36, { error: 'codex_not_found' })), at + 3 * min), false, 'not installed');
 });

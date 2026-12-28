@@ -3,6 +3,8 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>com.touchbarlayers.app</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>pt-BR</string><string>es</string></array>
   <key>CFBundleName</key><string>TouchBar Layers</string>
   <key>CFBundleExecutable</key><string>TouchBarLayers</string>
   <key>CFBundlePackageType</key><string>APPL</string>

@@ -1,14 +1,12 @@
 #!/bin/bash
-# Installs TouchBar Layers. Safe to run again: it updates the files and does not reset the checkboxes in settings
-# as long as the Fn button titles have not changed.
+# Installs TouchBar Layers. Safe to run again: it updates the files and keeps your settings.
 #
 #   ./scripts/install.sh                    install or update (leaves your own layout, profiles.json, alone)
 #   ./scripts/install.sh --reset-profiles   also go back to the default layout from config/
 #
 # What gets installed (all of it only in the user's home folder):
-#   ~/Library/Application Support/touchbar-layers/   app, working copy of the collector, settings, backup of the Fn settings
+#   ~/Library/Application Support/touchbar-layers/   app, working copy of the collector, settings, backup of the Touch Bar settings
 #   ~/Library/LaunchAgents/com.touchbarlayers.*.plist   start at login: app, collector, Claude check
-#   ~/Library/Services/<Fn buttons>.workflow            quick actions for the Fn menu
 #   ~/.local/bin/claude                                 command for the Claude Code inside the Claude app
 #   ~/.claude/settings.json → statusLine                Claude Code status line (remaining limits)
 # To undo: ./scripts/uninstall.sh
@@ -40,7 +38,7 @@ say() { printf '• %s\n' "$*"; }
 
 mkdir -p "$SUPPORT/bin" "$SUPPORT/backup" "$SUPPORT/probe" "$AGENTS" "$HOME/Library/Logs"
 
-# 1. Back up the original Fn settings: once, before the first change.
+# 1. Back up the original Touch Bar settings: once, before the first change.
 BK="$SUPPORT/backup/touchbar.agent.plist"
 if [ ! -f "$BK" ]; then
   defaults export com.apple.touchbar.agent "$BK" 2>/dev/null || /usr/bin/python3 -I -c "import plistlib;plistlib.dump({},open('$BK','wb'))"
@@ -62,9 +60,11 @@ say "copying files"
 rm -rf "$RUNTIME.new" && mkdir -p "$RUNTIME.new/scripts" "$RUNTIME.new/config"
 cp -R "$ROOT/ai-quota.mjs" "$ROOT/lib" "$RUNTIME.new/"
 cp "$ROOT/config/settings.json" "$ROOT/config/profiles.json" "$RUNTIME.new/config/"
-cp "$ROOT"/scripts/{claude-statusline.mjs,claude-cli.sh,tbl-switch.sh,make-quick-actions.mjs} "$RUNTIME.new/scripts/"
-cp "$ROOT/scripts/claude-statusline.mjs" "$SUPPORT/bin/"
+cp "$ROOT"/scripts/{claude-statusline.mjs,claude-cli.sh} "$RUNTIME.new/scripts/"
+cp "$ROOT/scripts/claude-statusline.mjs" "$ROOT/scripts/tbl-switch.sh" "$SUPPORT/bin/"
 [ -f "$SUPPORT/settings.json" ] || cp "$ROOT/config/settings.json" "$SUPPORT/settings.json"
+# The user's own layout is replaced only with --reset-profiles.
+if [ ! -f "$SUPPORT/profiles.json" ] || [ "${1:-}" = "--reset-profiles" ]; then cp "$ROOT/config/profiles.json" "$SUPPORT/profiles.json"; fi
 
 # 4. Stop the old agents, replace the files, start again.
 #    If something breaks later, the agents still come back up (trap), so the Touch Bar is not left without the app.
@@ -106,9 +106,8 @@ rm -rf "$APP" "$RUNTIME"; mv "$APP.new" "$APP"; mv "$RUNTIME.new" "$RUNTIME"
 render() { sed -e "s#__NODE__#$NODE#g" -e "s#__DIR__#$RUNTIME#g" -e "s#__APP__#$APP#g" -e "s#__HOME__#$HOME#g" "$1" > "$2"; }
 for a in app quota; do render "$ROOT/com.touchbarlayers.$a.plist" "$AGENTS/com.touchbarlayers.$a.plist"; done
 
-# 5. Fn menu buttons (existing identical ones are left alone, so the checkboxes are kept).
-say "Fn menu buttons"
-"$NODE" "$RUNTIME/scripts/make-quick-actions.mjs" "$@"
+# 5. Older versions took over the Fn key: undo it.
+"$ROOT/scripts/remove-fn-menu.sh"
 
 # 6. The claude command and the Claude Code status line.
 CL="$HOME/.local/bin/claude"
@@ -145,4 +144,4 @@ esac
 trap - ERR
 start_agents
 verify_agents || exit 1
-say "done. If new Fn buttons appeared, turn them on: System Settings → General → Login Items & Extensions → Extensions → Quick Actions → Touch Bar."
+say "done"

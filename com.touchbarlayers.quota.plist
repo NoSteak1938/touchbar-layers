@@ -10,7 +10,7 @@
     <string>__DIR__/ai-quota.mjs</string>
     <string>--daemon</string>
     <string>--interval</string>
-    <string>300</string>
+    <string>180</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

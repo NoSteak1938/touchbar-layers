@@ -1,0 +1,397 @@
+// Views for the activity indicator, and the fade used for every layout change on the bar.
+import AppKit
+import QuartzCore
+
+// Holds one view at a time; changing it fades the old one out and the new one in, or wipes, closing at the left and opening from there.
+final class FadeSlot: NSView {
+    private var current: NSView
+    private var next: NSView?
+    private(set) var leaving: NSView?   // being wiped out: it must keep still
+    private static let wipeTime: TimeInterval = 0.5, edge: CGFloat = 28   // of each half of the wipe, whose edge is soft
+
+    private let duration: TimeInterval   // of each half of the fade
+
+    init(_ view: NSView, duration: TimeInterval = 0.2) {
+        current = view
+        self.duration = duration
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        pin(view)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    // Like a curtain: the edge goes left over the old view, then back to the right uncovering the new one.
+    private func wipe(to view: NSView) {
+        let old = current
+        leaving = old
+        next = view
+        view.alphaValue = 1
+        // The old view keeps its own width, so the two do not pull at each other.
+        NSLayoutConstraint.deactivate(constraints.filter { $0.firstItem === old && $0.firstAttribute == .trailing })
+        let width = old.frame.width
+        old.widthAnchor.constraint(equalToConstant: width).isActive = true
+        pin(view)
+        layoutSubtreeIfNeeded()
+        let edge = FadeSlot.edge, span = max(width, view.frame.width)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            old.layer?.mask = nil
+            view.layer?.mask = nil
+            old.removeFromSuperview()
+            old.constraints.filter { $0.firstItem === old && $0.secondItem == nil && $0.firstAttribute == .width }.forEach { $0.isActive = false }
+            guard let self else { return }
+            self.leaving = nil
+            self.current = view
+            let wanted = self.next
+            self.next = nil
+            if let wanted, wanted !== view { self.show(wanted) }
+        }
+        let now = CACurrentMediaTime()
+        for (v, from, to, delay) in [(old, span + edge, -edge, 0), (view, -edge, span + edge, FadeSlot.wipeTime)] {
+            // Wide enough to cover the view from both sides; the soft edge is in the middle.
+            let mask = CAGradientLayer(), full = 2 * (span + edge)
+            mask.colors = [NSColor.white.cgColor, NSColor.clear.cgColor]
+            mask.startPoint = CGPoint(x: 0, y: 0.5); mask.endPoint = CGPoint(x: 1, y: 0.5)
+            mask.locations = [NSNumber(value: 0.5 - edge / 2 / full), NSNumber(value: 0.5 + edge / 2 / full)]
+            mask.bounds = CGRect(x: 0, y: 0, width: full, height: 60)
+            mask.position = CGPoint(x: to, y: 15)
+            let move = CABasicAnimation(keyPath: "position.x")
+            move.fromValue = from; move.toValue = to
+            move.duration = FadeSlot.wipeTime
+            move.beginTime = now + delay
+            move.fillMode = .backwards
+            move.timingFunction = CAMediaTimingFunction(controlPoints: 0.6, 0, 0.3, 1)
+            v.layer?.mask = mask
+            mask.add(move, forKey: "wipe")
+        }
+        CATransaction.commit()
+    }
+
+    private func pin(_ v: NSView) {
+        v.wantsLayer = true
+        v.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(v)
+        NSLayoutConstraint.activate([
+            v.leadingAnchor.constraint(equalTo: leadingAnchor),
+            v.trailingAnchor.constraint(equalTo: trailingAnchor),
+            v.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 30),
+        ])
+    }
+
+    func show(_ view: NSView, wipe: Bool = false) {
+        if window == nil {   // not on the bar: nothing to see, so it is ready before it fades in as a whole
+            next = nil
+            guard view !== current else { return }
+            current.removeFromSuperview()
+            current = view
+            view.alphaValue = 1
+            pin(view)
+            return
+        }
+        if next != nil { next = view; return }   // already fading out: just change the destination
+        if view === current { return }
+        if wipe, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { self.wipe(to: view); return }
+        next = view
+        NSAnimationContext.runAnimationGroup({ c in
+            c.duration = duration
+            current.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            guard let self, let v = self.next else { return }
+            self.next = nil
+            self.current.removeFromSuperview()
+            self.current = v
+            v.alphaValue = 0
+            self.pin(v)
+            NSAnimationContext.runAnimationGroup { c in
+                c.duration = self.duration
+                v.animator().alphaValue = 1
+            }
+        })
+    }
+}
+
+// For a change of color in place: the old look dissolves into the new one.
+func dissolve(_ view: NSView) {
+    guard view.window != nil else { return }
+    let t = CATransition()
+    t.type = .fade
+    t.duration = 0.4
+    view.layer?.add(t, forKey: "dissolve")
+}
+
+// For the slow animations that run while the assistant works: half the drawing, and no visible difference.
+private let calmRate = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
+
+// The divider before the activity: a thin bar that turns into a pulsing dot while the assistant drives the screen.
+final class DividerView: NSView {
+    enum Mode { case rest, working, controlling }
+    var mode = Mode.rest {
+        didSet { if oldValue != mode { dissolve(self); needsDisplay = true; animate() } }
+    }
+    private let accent: Accent
+    private var morph: CGFloat = 0   // 0 bar, 1 circle
+    private var timer: Timer?
+
+    init(accent: Accent) {
+        self.accent = accent
+        super.init(frame: .zero)
+        wantsLayer = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 11, height: 20) }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        animate()
+    }
+
+    private func animate() {
+        timer?.invalidate()
+        layer?.removeAnimation(forKey: "pulse")
+        let target: CGFloat = mode == .controlling ? 1 : 0
+        if window == nil || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { morph = target; needsDisplay = true; return }
+        if mode == .controlling {
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = 1; pulse.toValue = 0.25
+            pulse.duration = 0.63; pulse.autoreverses = true; pulse.repeatCount = .infinity
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            pulse.preferredFrameRateRange = calmRate
+            layer?.add(pulse, forKey: "pulse")
+        }
+        guard morph != target else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
+            self.morph = target > self.morph ? min(target, self.morph + 0.11) : max(target, self.morph - 0.11)
+            self.needsDisplay = true
+            if self.morph == target { t.invalidate() }
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dot: CGFloat = 4.5   // fixed size: only the opacity pulses
+        let w = 1.2 + (dot - 1.2) * morph, h = 13 + (dot - 13) * morph
+        (mode == .rest ? NSColor(white: 1, alpha: 0.33) : accent.box).setFill()
+        NSBezierPath(roundedRect: NSRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h),
+                     xRadius: w / 2, yRadius: w / 2).fill()
+    }
+}
+
+// The activity word, with a band of light crossing it: a lighter copy of the word, seen through a moving mask.
+// Core Animation moves the mask, so the app does not redraw anything. Each crossing is its own animation: one that repeats
+// forever keeps macOS drawing during the rests too, and that costs more than the rest of the app.
+final class SweepLabel: NSView {
+    private let base = NSTextField(labelWithString: "")
+    private let bright = NSTextField(labelWithString: "")
+    private let band = CAGradientLayer()
+    private var sweeping = false
+    static let crossing = 1.8, period = 3.6   // seconds: one crossing, then a rest of the same length
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        for f in [base, bright] {
+            f.font = tileFont
+            f.wantsLayer = true
+            f.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(f)
+            NSLayoutConstraint.activate([
+                f.leadingAnchor.constraint(equalTo: leadingAnchor), f.trailingAnchor.constraint(equalTo: trailingAnchor),
+                f.topAnchor.constraint(equalTo: topAnchor), f.bottomAnchor.constraint(equalTo: bottomAnchor),
+            ])
+        }
+        bright.setAccessibilityElement(false)
+        band.colors = [NSColor.clear.cgColor, NSColor.white.cgColor, NSColor.clear.cgColor]
+        band.startPoint = CGPoint(x: 0, y: 0.5); band.endPoint = CGPoint(x: 1, y: 0.5)
+        bright.layer?.mask = band
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func set(_ text: String, color: NSColor, light: NSColor, sweep: Bool) {
+        if base.stringValue != text { base.stringValue = text; bright.stringValue = text }
+        if base.textColor != color { base.textColor = color; bright.textColor = light }
+        sweeping = sweep
+        bright.isHidden = !sweep || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // A new word lays itself out; besides that, only the band's animation may need to start or stop.
+        if bright.isHidden != (timer == nil) { needsLayout = true }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { stop() } else { needsLayout = true }
+    }
+
+    private var timer: Timer?
+    private var animatedWidth: CGFloat = -1
+    private func stop() { timer?.invalidate(); timer = nil; band.removeAllAnimations(); animatedWidth = -1 }
+    override func layout() {
+        super.layout()
+        guard window != nil, sweeping, !bright.isHidden else { stop(); return }
+        guard animatedWidth != bounds.width || timer == nil else { return }
+        animatedWidth = bounds.width
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        band.bounds = CGRect(x: 0, y: 0, width: 44, height: max(bounds.height, 20))
+        band.position = CGPoint(x: -30, y: bounds.midY)
+        CATransaction.commit()
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: SweepLabel.period, repeats: true) { [weak self] _ in self?.cross() }
+        cross()
+    }
+
+    private func cross() {
+        let move = CABasicAnimation(keyPath: "position.x")
+        move.fromValue = -30; move.toValue = bounds.width + 30
+        move.duration = SweepLabel.crossing
+        move.preferredFrameRateRange = calmRate
+        band.add(move, forKey: "sweep")
+    }
+}
+
+// Check + "Done", then a rectangle in the accent color wipes over it once, with the text in white.
+final class DoneBox: NSView {
+    private var progress: CGFloat = 0
+    private var timer: Timer?
+    private let accent: Accent
+    private let word = L("Done") as NSString
+
+    init(accent: Accent) {
+        self.accent = accent
+        super.init(frame: .zero)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var contentWidth: CGFloat { 11 + 7 + word.size(withAttributes: [.font: tileFont]).width }   // check + gap + word
+    override var intrinsicContentSize: NSSize { NSSize(width: ceil(contentWidth) + 36, height: 28) }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        timer?.invalidate()
+        progress = 0
+        guard window != nil else { return }
+        let start = Date().addingTimeInterval(0.2)   // after the fade in
+        timer = Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { [weak self] t in
+            let x = max(0, min(1, Date().timeIntervalSince(start) / 0.35))
+            self?.progress = CGFloat(1 - pow(1 - x, 3))
+            self?.needsDisplay = true
+            if x >= 1 || self == nil { t.invalidate() }
+        }
+    }
+
+    private func content(_ color: NSColor) {
+        let mid = bounds.midY
+        let attrs: [NSAttributedString.Key: Any] = [.font: tileFont, .foregroundColor: color]
+        let left = (bounds.width - contentWidth) / 2
+        let check = NSBezierPath()
+        check.lineWidth = 1.6; check.lineCapStyle = .round; check.lineJoinStyle = .round
+        check.move(to: NSPoint(x: left, y: mid)); check.line(to: NSPoint(x: left + 4, y: mid - 3.5)); check.line(to: NSPoint(x: left + 11, y: mid + 4))
+        color.setStroke(); check.stroke()
+        word.draw(at: NSPoint(x: left + 18, y: mid - word.size(withAttributes: attrs).height / 2), withAttributes: attrs)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        content(tileGray)
+        guard progress > 0, let g = NSGraphicsContext.current?.cgContext else { return }
+        NSGraphicsContext.saveGraphicsState()
+        g.addPath(squircle(bounds))
+        g.clip()
+        let covered = NSRect(x: 0, y: 0, width: bounds.width * progress, height: bounds.height)
+        covered.clip()
+        accent.box.setFill(); covered.fill()
+        content(.white)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
+// "1/3": the one shown, of all that are running or waiting. Nothing when it is the only one.
+func countText(_ n: Int) -> String? { n > 1 ? "1/\(n)" : nil }
+
+// "Reading  24s" while working, "[✓ Done]  24s" when finished, or a word alone: "Your turn", "Error".
+final class ActivityView: NSStackView {
+    // Another kind is another view, so it fades in; only the tool words change in place.
+    static func kind(_ state: ActivityState) -> String {
+        switch state {
+        case .idle: return "idle"
+        case .working(let w, _): return w == Activity.controlling ? "controlling" : "working"
+        case .waiting: return "waiting"
+        case .failed(let w): return "failed \(w)"
+        case .done: return "done"
+        }
+    }
+    let kind: String
+    private let accent: Accent
+    private let word = SweepLabel()
+    private let time = NSTextField(labelWithString: "")
+    private let count = NSTextField(labelWithString: "")
+
+    init(_ state: ActivityState, accent: Accent) {
+        kind = ActivityView.kind(state)
+        self.accent = accent
+        super.init(frame: .zero)
+        orientation = .horizontal
+        spacing = 8
+        alignment = .centerY
+        time.font = uiFont(10)
+        time.textColor = timeGray
+        count.font = uiFont(10)
+        count.textColor = timeGray
+        addArrangedSubview(kind == "done" ? DoneBox(accent: accent) : word)
+        addArrangedSubview(time)
+        addArrangedSubview(count)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(_ state: ActivityState, tasks: Int) {
+        var seconds: Int?
+        switch state {
+        case .idle: return
+        case .done(let s): seconds = s
+        case .working(let w, let s):
+            seconds = s
+            let control = w == Activity.controlling
+            word.set(L(w), color: control ? accent.text : tileGray, light: control ? accent.light : .white, sweep: true)
+        case .waiting: word.set(L(Activity.yourTurn), color: accent.text, light: accent.light, sweep: false)
+        case .failed(let w): word.set(L(w), color: .systemYellow, light: .systemYellow, sweep: false)
+        }
+        let t = seconds.map(Activity.clock) ?? ""
+        if time.stringValue != t { time.stringValue = t }
+        time.isHidden = t.isEmpty
+        let n = countText(tasks) ?? ""
+        if count.stringValue != n { count.stringValue = n }
+        count.isHidden = tasks < 2
+    }
+}
+
+// Context of the last conversation: "▬▬▬ 245K/400K", red above 80% of the point where it is compacted.
+final class ContextView: NSStackView {
+    private let bar = BarView()
+    private let text = NSTextField(labelWithString: "")
+    private var alarm = false
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        orientation = .horizontal
+        spacing = 5
+        alignment = .centerY
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        bar.heightAnchor.constraint(equalToConstant: 20).isActive = true
+        text.font = tileFont
+        addArrangedSubview(bar)
+        addArrangedSubview(text)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(_ c: ContextUse?) {
+        let now = c?.alarm ?? false
+        if now != alarm { alarm = now; dissolve(self) }
+        bar.fraction = CGFloat(c?.fraction ?? 0)
+        bar.fill = alarm ? .systemRed : tileGray
+        text.textColor = alarm ? .systemRed : tileGray
+        // Known only after the first answer of a conversation.
+        let s = c.map { "\(Activity.tokens($0.used))/\(Activity.tokens($0.limit))" } ?? L("Context") + " —"
+        if text.stringValue != s { text.stringValue = s }
+        setAccessibilityLabel(L("Context") + " " + s)
+    }
+}

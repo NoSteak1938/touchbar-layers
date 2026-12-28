@@ -1,6 +1,5 @@
 // Limits indicator: reads the Node collector's cache (~/Library/Caches/touchbar-layers/quota.json).
-// Same rules as in lib/quota-core.mjs: color by what is left, ~ and gray for stale data,
-// N/A if there is no data. Never show 100% in place of missing data.
+// Same rules as in lib/quota-core.mjs: ~ and gray for stale data, N/A if there is no data. Never show 100% in place of missing data.
 
 import AppKit
 
@@ -24,7 +23,7 @@ struct QuotaCache: Decodable {
 
 enum QuotaLogic {
     // Only data older than 30 minutes counts as stale. A single failed poll does not turn the tile gray:
-    // we show the last known value until it is too old (requested by the owner, 2026-12-09).
+    // we show the last known value until it is too old.
     static let staleAfter: TimeInterval = 30 * 60
 
     static let iso: ISO8601DateFormatter = {
@@ -35,9 +34,13 @@ enum QuotaLogic {
     static let isoPlain = ISO8601DateFormatter()
     static func date(_ s: String?) -> Date? { s.flatMap { iso.date(from: $0) ?? isoPlain.date(from: $0) } }
 
+    private static var last: (at: Date, cache: QuotaCache?)?
     static func load() -> QuotaCache? {
-        guard let d = try? Data(contentsOf: Paths.quota) else { return nil }
-        return try? JSONDecoder().decode(QuotaCache.self, from: d)
+        guard let at = (try? FileManager.default.attributesOfItem(atPath: Paths.quota.path))?[.modificationDate] as? Date else { return nil }
+        if let last, last.at == at { return last.cache }
+        let cache = (try? Data(contentsOf: Paths.quota)).flatMap { try? JSONDecoder().decode(QuotaCache.self, from: $0) }
+        last = (at, cache)
+        return cache
     }
 
     static func isStale(_ p: QuotaProvider?, now: Date = Date()) -> Bool {
@@ -45,13 +48,11 @@ enum QuotaLogic {
         return now.timeIntervalSince(f) > staleAfter
     }
 
-    // Thresholds from the spec: >60 green, 30–60 yellow, 10–30 orange, <10 red.
-    static func color(remaining r: Double?) -> NSColor {
-        guard let r else { return .systemGray }
-        if r > 60 { return .systemGreen }
-        if r >= 30 { return .systemYellow }
-        if r >= 10 { return .systemOrange }
-        return .systemRed
+    // The demo runs through many values: the same number of digits, so nothing beside them moves.
+    static var steady = false
+    static func percent(_ used: Double) -> String {
+        let s = "\(Int(used.rounded()))%"
+        return steady && s.count < 3 ? "\u{2007}" + s : s
     }
 
     static func duration(_ t: TimeInterval?) -> String {
@@ -60,30 +61,57 @@ enum QuotaLogic {
         let total = Int((t / 60).rounded(.up))
         let d = total / 1440, h = (total % 1440) / 60, m = total % 60
         if d > 0 { return h > 0 ? "\(d)d \(h)h" : "\(d)d" }
-        if h > 0 { return m > 0 ? "\(h)h \(String(format: "%02d", m))m" : "\(h)h" }
+        if h > 0 { return m > 0 || steady ? "\(h)h \(String(format: "%02d", m))m" : "\(h)h" }
         return "\(m)m"
     }
 }
 
-// Bar showing what is left.
+// One gray for everything on the tile.
+let tileGray = NSColor(white: 1, alpha: 0.6)
+
+// One font for every text on the bar: SF Mono, or SF Sans (digits stay the same width) after the two-sided hold.
+let sansFontKey = "sansFont"
+func uiFont(_ size: CGFloat) -> NSFont {
+    UserDefaults.standard.bool(forKey: sansFontKey)
+        ? .monospacedDigitSystemFont(ofSize: size, weight: .regular)
+        : .monospacedSystemFont(ofSize: size, weight: .regular)
+}
+var tileFont: NSFont { uiFont(12) }
+
+// Bar showing what is used.
 final class BarView: NSView {
     var fraction: CGFloat = 0 { didSet { if oldValue != fraction { needsDisplay = true } } }
     var fill: NSColor = .systemGreen { didSet { if oldValue != fill { needsDisplay = true } } }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: 44, height: 6) }
+    // Pace marker: share of the window already elapsed (the bar shows what is used).
+    var marker: CGFloat? { didSet { if oldValue != marker { needsDisplay = true } } }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 44, height: 2.69) }
 
     override func draw(_ dirtyRect: NSRect) {
-        let r = bounds.insetBy(dx: 0, dy: (bounds.height - 6) / 2)
-        NSColor(white: 1, alpha: 0.16).setFill()
-        NSBezierPath(roundedRect: r, xRadius: 3, yRadius: 3).fill()
+        let r = bounds.insetBy(dx: 0, dy: (bounds.height - 2.69) / 2)
+        NSColor(white: 1, alpha: 0.30).setFill()
+        NSBezierPath(roundedRect: r, xRadius: 1.345, yRadius: 1.345).fill()
         var f = r
         f.size.width = max(0, min(1, fraction)) * r.width
         if f.width > 0 {
             fill.setFill()
-            NSBezierPath(roundedRect: f, xRadius: 3, yRadius: 3).fill()
+            NSBezierPath(roundedRect: f, xRadius: 1.345, yRadius: 1.345).fill()
+        }
+        if let m = marker {
+            let x = r.minX + max(0, min(1, m)) * r.width
+            let tick = NSRect(x: x - 0.75, y: bounds.midY - 5, width: 1.5, height: 10)
+            NSColor.black.setFill()
+            tick.insetBy(dx: -1.2, dy: 0).fill()
+            NSColor(white: 1, alpha: 0.8).setFill()
+            NSBezierPath(roundedRect: tick, xRadius: 0.75, yRadius: 0.75).fill()
         }
     }
 }
+
+// Two grays: the percentage (the tile's), and the rest of the text at the lowest readable contrast on black (4.6:1).
+let timeGray = NSColor(white: 1, alpha: 0.46)
+private let dashGray = NSColor(white: 1, alpha: 0.33)
 
 // One limit window: "7d  23%  ▬▬▬  1d 15h".
 final class WindowView: NSStackView {
@@ -91,17 +119,20 @@ final class WindowView: NSStackView {
     let percent = NSTextField(labelWithString: "")
     let bar = BarView()
     let reset = NSTextField(labelWithString: "")
+    private(set) var alarm = false   // above 80% used
 
     init() {
         super.init(frame: .zero)
+        wantsLayer = true
         orientation = .horizontal
         spacing = 5
         alignment = .centerY
-        label.font = .systemFont(ofSize: 11, weight: .medium)
-        label.textColor = NSColor(white: 1, alpha: 0.55)
-        percent.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
-        reset.font = .monospacedDigitSystemFont(ofSize: 14, weight: .regular)
-        reset.textColor = NSColor(white: 1, alpha: 0.6)
+        label.font = tileFont
+        label.textColor = timeGray
+        percent.font = tileFont
+        percent.textColor = tileGray
+        reset.font = tileFont
+        reset.textColor = timeGray
         bar.translatesAutoresizingMaskIntoConstraints = false
         bar.widthAnchor.constraint(equalToConstant: 44).isActive = true
         bar.heightAnchor.constraint(equalToConstant: 20).isActive = true
@@ -115,12 +146,19 @@ final class WindowView: NSStackView {
         let resetAt = QuotaLogic.date(w.resetsAt)
         let expired = resetAt.map { $0 <= now } ?? false
         let dim = stale || expired
-        let c = dim ? NSColor.systemGray : QuotaLogic.color(remaining: w.remainingPercent)
         setIfChanged(label, w.label)
-        setIfChanged(percent, "\(dim ? "~" : "")\(Int(w.remainingPercent.rounded()))%")
-        if percent.textColor != c { percent.textColor = c }
-        bar.fraction = CGFloat(w.remainingPercent / 100)
-        bar.fill = c
+        setIfChanged(percent, "\(dim ? "~" : "")\(QuotaLogic.percent(100 - w.remainingPercent))")
+        bar.fraction = CGFloat((100 - w.remainingPercent) / 100)
+        if !dim, let at = resetAt, let min = w.minutes, min > 0 {
+            bar.marker = CGFloat(1 - at.timeIntervalSince(now) / (min * 60))
+        } else {
+            bar.marker = nil
+        }
+        // Above 80% used, the number and the bar turn red. Stale data raises no alarm.
+        let above = !dim && 100 - w.remainingPercent > 80
+        if above != alarm { alarm = above; dissolve(self) }
+        bar.fill = alarm ? .systemRed : dim ? .systemGray : tileGray
+        percent.textColor = alarm ? .systemRed : tileGray
         setIfChanged(reset, expired ? "—" : QuotaLogic.duration(resetAt.map { $0.timeIntervalSince(now) }))
     }
 }
@@ -130,8 +168,17 @@ final class QuotaView: NSStackView {
     let provider: String
     private var rows: [WindowView] = []
     private let na = NSTextField(labelWithString: "N/A")
-    // Shown instead of the numbers when the collector reports an expired sign-in.
-    private let signIn = NSTextField(labelWithString: "")
+    // The last window's place (7d): the activity indicator borrows it.
+    private var lastSlot: FadeSlot?
+    private var lastRest: NSView?
+    private var lastDash: DividerView?
+    private var activityView: ActivityView?
+    private var activity = ActivityState.idle
+    private var approval: NSView?
+    private var context: ContextUse?
+    private var tasks = 0
+    private let contextView = ContextView()
+    private var weekAlarm: Bool { rows.count > 1 && rows.last?.alarm == true }
 
     init(provider: String) {
         self.provider = provider
@@ -139,39 +186,251 @@ final class QuotaView: NSStackView {
         orientation = .horizontal
         spacing = 14
         alignment = .centerY
-        na.font = .systemFont(ofSize: 15, weight: .semibold)
-        na.textColor = .systemGray
-        signIn.font = .systemFont(ofSize: 15, weight: .semibold)
-        signIn.textColor = .systemOrange
-        signIn.stringValue = provider == "claude" ? "Sign in to Claude Code" : "Sign in to \(provider)"
+        na.font = tileFont
+        na.textColor = tileGray
+        let swipe = NSPanGestureRecognizer(target: self, action: #selector(swiped(_:)))
+        swipe.allowedTouchTypes = .direct
+        addGestureRecognizer(swipe)
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    @objc private func swiped(_ g: NSPanGestureRecognizer) {
+        if g.state == .ended, abs(g.translation(in: self).x) > 20 { _ = turn(at: g) }
+    }
+
     func update(_ cache: QuotaCache?, now: Date = Date()) {
         let p = cache?.providers?[provider]
-        let wins = p?.windows ?? []
-        if p?.error == "not_signed_in" {
-            if signIn.superview == nil {
-                rows.forEach { $0.removeFromSuperview() }
-                rows = []
-                na.removeFromSuperview()
-                addArrangedSubview(signIn)
-            }
-            return
-        }
-        if signIn.superview != nil { signIn.removeFromSuperview() }
+        // The last numbers stay in the cache, but nothing renews them until the user signs in again.
+        let signedOut = p?.error == "not_signed_in"
+        let wins = signedOut ? [] : p?.windows ?? []
         if wins.isEmpty {
+            let text = signedOut ? L("Sign in to Claude Code") : "N/A"
+            if na.stringValue != text { na.stringValue = text; na.textColor = signedOut ? .systemOrange : tileGray }
             if rows.count > 0 || na.superview == nil {
-                rows.forEach { $0.removeFromSuperview() }
+                arrangedSubviews.forEach { $0.removeFromSuperview() }
                 rows = []
+                lastSlot = nil
+                lastDash = nil
                 addArrangedSubview(na)
+                // Without usage data the approve buttons still need their place.
+                let empty = NSView()
+                lastSlot = FadeSlot(empty)
+                lastRest = empty
+                addArrangedSubview(lastSlot!)
+                activityView = nil
+                show(activity, approval: approval, context: context, tasks: tasks)
             }
             return
         }
         if na.superview != nil { na.removeFromSuperview() }
-        while rows.count < wins.count { let r = WindowView(); rows.append(r); addArrangedSubview(r) }
-        while rows.count > wins.count { rows.removeLast().removeFromSuperview() }
+        if rows.count != wins.count {
+            arrangedSubviews.forEach { $0.removeFromSuperview() }
+            rows = wins.map { _ in WindowView() }
+            for (i, r) in rows.enumerated() {
+                if i > 0 {
+                    let dash = NSTextField(labelWithString: "|")
+                    dash.font = tileFont
+                    dash.textColor = dashGray
+                    if i == rows.count - 1 {
+                        let divider = DividerView(accent: Provider.accent(provider))
+                        lastDash = divider
+                        addArrangedSubview(divider)
+                    } else {
+                        addArrangedSubview(dash)
+                    }
+                }
+                if i > 0, i == rows.count - 1 {
+                    let slot = FadeSlot(r)
+                    lastSlot = slot
+                    lastRest = r
+                    addArrangedSubview(slot)
+                } else {
+                    addArrangedSubview(r)
+                }
+            }
+            if rows.count == 1 {
+                let empty = NSView()
+                lastSlot = FadeSlot(empty)
+                lastRest = empty
+                addArrangedSubview(lastSlot!)
+            }
+            activityView = nil
+            show(activity, approval: approval, context: context, tasks: tasks)
+        }
         let stale = QuotaLogic.isStale(p, now: now)
         for (r, w) in zip(rows, wins) { r.update(w, stale: stale, now: now) }
+    }
+
+    func show(_ state: ActivityState, approval buttons: NSView?, context: ContextUse?, tasks: Int) {
+        activity = state
+        self.tasks = tasks
+        approval = buttons
+        self.context = context
+        // The divider takes the accent color while the assistant works, and turns into a pulsing dot while it drives the screen.
+        switch state {
+        case .working(let word, _): lastDash?.mode = word == Activity.controlling ? .controlling : .working
+        case .waiting: lastDash?.mode = .working
+        default: lastDash?.mode = .rest
+        }
+        guard let slot = lastSlot, let week = lastRest else { return }
+        // A pending request comes before whatever the assistant is doing.
+        if let buttons { slot.show(buttons); return }
+        if state == .idle {
+            activityView = nil
+            contextView.update(context)
+            slot.show(restPage() == .context ? contextView : week)
+            return
+        }
+        let view = activityView?.kind == ActivityView.kind(state) ? activityView! : ActivityView(state, accent: Provider.accent(provider))
+        view.update(state, tasks: tasks)
+        activityView = view
+        slot.show(view)
+    }
+}
+
+// The last place of the meter is a carousel of two pages, changed with a tap or a swipe while the assistant rests.
+extension QuotaView {
+    enum Page: String { case week, context }
+    private static let saved = "meterPage"
+    static var demoPage: Page?
+    static var chosen: Page {
+        get { demoPage ?? UserDefaults.standard.string(forKey: saved).flatMap(Page.init) ?? .week }
+        set { if demoPage != nil { demoPage = newValue } else { UserDefaults.standard.set(newValue.rawValue, forKey: saved) } }
+    }
+    // Kept here, not in the view: the meter has one view with the icon and one without.
+    private static var notices: [String: Notice] = [:]
+    static func forgetNotices() { notices = [:] }
+    static var noticeShown: Bool { notices.values.contains { $0.showing() } }
+
+    private func alarm(_ p: Page) -> String? {
+        p == .context ? (context?.alarm == true ? context?.session : nil) : (weekAlarm ? "week" : nil)
+    }
+
+    // The chosen page, or for 5 s the other one when it has an alarm.
+    private func restPage() -> Page {
+        // Codex does not tell how full the context is.
+        guard provider == "claude" else { return .week }
+        let chosen = QuotaView.chosen, other: Page = chosen == .week ? .context : .week
+        QuotaView.notices[provider + chosen.rawValue, default: Notice()].dismiss(alarm(chosen))
+        let shown = QuotaView.notices[provider + other.rawValue, default: Notice()].shows(alarm(other), visible: window != nil)
+        return shown ? other : chosen
+    }
+
+    // True when the tap or swipe was meant for the carousel.
+    func turn(at g: NSGestureRecognizer) -> Bool {
+        guard provider == "claude", activity == .idle, approval == nil, let slot = lastSlot,
+              g.location(in: self).x > slot.frame.minX - spacing else { return false }
+        let now = restPage()
+        QuotaView.chosen = now == .week ? .context : .week
+        QuotaView.notices[provider + now.rawValue, default: Notice()].dismiss(alarm(now))
+        show(activity, approval: nil, context: context, tasks: tasks)
+        return true
+    }
+}
+
+// Right corner, a carousel with no indicator: tap or swipe to change.
+//   0: "27°  14:25"   1: "dom. 27 de dez.  14:25", as in the Mac's menu bar.
+//   2: today's forecast.
+final class MiniStatusView: NSView {
+    private static let pages = 3
+    private static let saved = "miniStatusPage"
+    private var page = UserDefaults.standard.integer(forKey: saved) % pages
+    private let clock = NSTextField(labelWithString: "")
+    private let temp = NSTextField(labelWithString: "")
+    private let date = NSTextField(labelWithString: "")
+    private let sky = NSImageView()
+    private let now = NSTextField(labelWithString: "")
+    private let range = NSTextField(labelWithString: "")
+    private let drop = NSImageView()
+    private let rain = NSTextField(labelWithString: "")
+    private var skyName = ""
+    private lazy var views = [NSStackView(views: [temp, clock]), NSStackView(views: [date]), NSStackView(views: [sky, now, range, drop, rain])]
+    private lazy var slot = FadeSlot(views[page], duration: 0.1)
+    private let formatter: DateFormatter = { let f = DateFormatter(); f.locale = .autoupdatingCurrent; f.timeStyle = .short; return f }()
+    private let day: DateFormatter = { let f = DateFormatter(); f.locale = .autoupdatingCurrent; f.setLocalizedDateFormatFromTemplate("EEEdMMM"); return f }()
+
+    init() {
+        super.init(frame: .zero)
+        for f in [temp, clock, date] { f.font = tileFont; f.textColor = tileGray }
+        for v in views { v.spacing = 14; v.alignment = .centerY }
+        now.font = tileFont; now.textColor = NSColor(white: 1, alpha: 0.92)
+        for f in [range, rain] { f.font = uiFont(10); f.textColor = tileGray }
+        drop.image = MiniStatusView.symbol("drop.fill", 9, NSColor(white: 1, alpha: 0.38), L("rain"))
+        views[2].spacing = 6
+        views[2].setCustomSpacing(14, after: now)
+        views[2].setCustomSpacing(6, after: range)
+        views[2].setCustomSpacing(3, after: drop)
+        addSubview(slot)
+        NSLayoutConstraint.activate([
+            slot.leadingAnchor.constraint(equalTo: leadingAnchor),
+            slot.trailingAnchor.constraint(equalTo: trailingAnchor),
+            slot.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 30),
+        ])
+        let tap = NSClickGestureRecognizer(target: self, action: #selector(next(_:)))
+        let swipe = NSPanGestureRecognizer(target: self, action: #selector(swiped(_:)))
+        for g in [tap, swipe] as [NSGestureRecognizer] { g.allowedTouchTypes = .direct; addGestureRecognizer(g) }
+        update(MonitorData.load())
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func next(_ g: NSGestureRecognizer) { turn(1) }
+    @objc private func swiped(_ g: NSPanGestureRecognizer) {
+        let x = g.translation(in: self).x
+        if g.state == .ended, abs(x) > 20 { turn(x < 0 ? 1 : -1) }
+    }
+
+    private func turn(_ step: Int) {
+        page = (page + step + MiniStatusView.pages) % MiniStatusView.pages
+        UserDefaults.standard.set(page, forKey: MiniStatusView.saved)
+        slot.show(views[page])
+    }
+
+    // For the demo: shows a page without remembering it.
+    func show(page n: Int?) {
+        page = n ?? UserDefaults.standard.integer(forKey: MiniStatusView.saved) % MiniStatusView.pages
+        slot.show(views[page])
+    }
+
+    func tick(now: Date = Date()) {
+        let s = formatter.string(from: now)
+        if clock.stringValue != s { clock.stringValue = s }
+        let d = day.string(from: now).replacingOccurrences(of: ",", with: "") + "  " + s
+        if date.stringValue != d { date.stringValue = d }
+    }
+
+    private static func symbol(_ name: String, _ size: CGFloat, _ color: NSColor, _ label: String) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: label)?
+            .withSymbolConfiguration(.init(pointSize: size, weight: .regular).applying(.init(paletteColors: [color])))
+    }
+
+    // Open-Meteo weather codes.
+    private static func skySymbol(code: Int, day: Bool) -> String {
+        switch code {
+        case 0, 1: return day ? "sun.max.fill" : "moon.fill"
+        case 2: return day ? "cloud.sun.fill" : "cloud.moon.fill"
+        case 51...67, 80...82: return "cloud.rain.fill"
+        case 71...77, 85, 86: return "cloud.snow.fill"
+        case 95...99: return "cloud.bolt.rain.fill"
+        default: return "cloud.fill"
+        }
+    }
+
+    private func degrees(_ field: MonitorField?) -> String {
+        guard let c = field?.value else { return "—" }
+        let unit = UnitTemperature(forLocale: .autoupdatingCurrent, usage: .weather)
+        return "\(Int(Measurement(value: c, unit: UnitTemperature.celsius).converted(to: unit).value.rounded()))°"
+    }
+
+    func update(_ data: [String: MonitorField]) {
+        tick()
+        let t = degrees(data["tempC"])
+        if temp.stringValue != t { temp.stringValue = t; now.stringValue = t }
+        let r = "↑\(degrees(data["maxC"])) ↓\(degrees(data["minC"]))"
+        if range.stringValue != r { range.stringValue = r }
+        let p = data["rain"]?.value.map { "\(Int($0.rounded()))%" } ?? "—"
+        if rain.stringValue != p { rain.stringValue = p }
+        let name = MiniStatusView.skySymbol(code: Int(data["weatherCode"]?.value ?? 3), day: data["isDay"]?.value != 0)
+        if name != skyName { skyName = name; sky.image = MiniStatusView.symbol(name, 13, NSColor(white: 1, alpha: 0.92), L("sky")) }
     }
 }

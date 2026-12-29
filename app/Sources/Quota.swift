@@ -174,7 +174,8 @@ final class QuotaView: NSStackView {
     private var lastDash: DividerView?
     private var activityView: ActivityView?
     private var activity = ActivityState.idle
-    private var approval: NSView?
+    private var approval: NSView?   // or the word of a call
+    private var call: CallState?
     private var context: ContextUse?
     private var tasks = 0
     private let contextView = ContextView()
@@ -218,7 +219,7 @@ final class QuotaView: NSStackView {
                 lastRest = empty
                 addArrangedSubview(lastSlot!)
                 activityView = nil
-                show(activity, approval: approval, context: context, tasks: tasks)
+                show(activity, approval: approval, call: call, context: context, tasks: tasks)
             }
             return
         }
@@ -228,14 +229,14 @@ final class QuotaView: NSStackView {
             rows = wins.map { _ in WindowView() }
             for (i, r) in rows.enumerated() {
                 if i > 0 {
-                    let dash = NSTextField(labelWithString: "|")
-                    dash.font = tileFont
-                    dash.textColor = dashGray
                     if i == rows.count - 1 {
                         let divider = DividerView(accent: Provider.accent(provider))
                         lastDash = divider
                         addArrangedSubview(divider)
                     } else {
+                        let dash = NSTextField(labelWithString: "|")
+                        dash.font = tileFont
+                        dash.textColor = dashGray
                         addArrangedSubview(dash)
                     }
                 }
@@ -255,25 +256,28 @@ final class QuotaView: NSStackView {
                 addArrangedSubview(lastSlot!)
             }
             activityView = nil
-            show(activity, approval: approval, context: context, tasks: tasks)
+            show(activity, approval: approval, call: call, context: context, tasks: tasks)
         }
         let stale = QuotaLogic.isStale(p, now: now)
         for (r, w) in zip(rows, wins) { r.update(w, stale: stale, now: now) }
     }
 
-    func show(_ state: ActivityState, approval buttons: NSView?, context: ContextUse?, tasks: Int) {
+    func show(_ state: ActivityState, approval buttons: NSView?, call: CallState?, context: ContextUse?, tasks: Int) {
         activity = state
         self.tasks = tasks
         approval = buttons
+        self.call = call
         self.context = context
         // The divider takes the accent color while the assistant works, and turns into a pulsing dot while it drives the screen.
-        switch state {
-        case .working(let word, _): lastDash?.mode = word == Activity.controlling ? .controlling : .working
-        case .waiting: lastDash?.mode = .working
-        default: lastDash?.mode = .rest
+        if let call { lastDash?.mode = call.muted ? .muted : call.connecting ? .controlling : .call } else {
+            switch state {
+            case .working(let word, _): lastDash?.mode = word == Activity.controlling ? .controlling : .working
+            case .waiting: lastDash?.mode = .working
+            default: lastDash?.mode = .rest
+            }
         }
         guard let slot = lastSlot, let week = lastRest else { return }
-        // A pending request comes before whatever the assistant is doing.
+        // A pending request, or a call, comes before whatever the assistant is doing.
         if let buttons { slot.show(buttons); return }
         if state == .idle {
             activityView = nil
@@ -323,7 +327,7 @@ extension QuotaView {
         let now = restPage()
         QuotaView.chosen = now == .week ? .context : .week
         QuotaView.notices[provider + now.rawValue, default: Notice()].dismiss(alarm(now))
-        show(activity, approval: nil, context: context, tasks: tasks)
+        show(activity, approval: nil, call: nil, context: context, tasks: tasks)
         return true
     }
 }
@@ -331,10 +335,19 @@ extension QuotaView {
 // Right corner, a carousel with no indicator: tap or swipe to change.
 //   0: "27°  14:25"   1: "dom. 27 de dez.  14:25", as in the Mac's menu bar.
 //   2: today's forecast.
+// Holding it for 1 s shows a button that calls Claude, on the assistants' layer; holding it again hides the button.
+// During a call the corner has the microphone and the button that hangs up.
 final class MiniStatusView: NSView {
-    private static let pages = 3
+    private static let pages = 3, callPage = 3
+    private static let savedCall = "miniStatusCall"
+    private let press: ((CallPress) -> Void)?
+    private var call: CallState?
+    private var rest = 0                  // the page before the call
+    private var changed = Date.distantPast
+    private var held = false   // the finger that held is still down: its release is not a tap
+    let micButton = CallButton(), mainButton = CallButton()
     private static let saved = "miniStatusPage"
-    private var page = UserDefaults.standard.integer(forKey: saved) % pages
+    private var page = 0
     private let clock = NSTextField(labelWithString: "")
     private let temp = NSTextField(labelWithString: "")
     private let date = NSTextField(labelWithString: "")
@@ -344,19 +357,25 @@ final class MiniStatusView: NSView {
     private let drop = NSImageView()
     private let rain = NSTextField(labelWithString: "")
     private var skyName = ""
-    private lazy var views = [NSStackView(views: [temp, clock]), NSStackView(views: [date]), NSStackView(views: [sky, now, range, drop, rain])]
+    private lazy var views = [NSStackView(views: [temp, clock]), NSStackView(views: [date]), NSStackView(views: [sky, now, range, drop, rain]), NSStackView(views: [micButton, mainButton])]
     private lazy var slot = FadeSlot(views[page], duration: 0.1)
     private let formatter: DateFormatter = { let f = DateFormatter(); f.locale = .autoupdatingCurrent; f.timeStyle = .short; return f }()
     private let day: DateFormatter = { let f = DateFormatter(); f.locale = .autoupdatingCurrent; f.setLocalizedDateFormatFromTemplate("EEEdMMM"); return f }()
 
-    init() {
+    init(press: ((CallPress) -> Void)?) {
+        self.press = press
         super.init(frame: .zero)
+        page = savedPage
+        micButton.press = { [weak self] in if let self { showPress(self.micButton); press?(.mic) } }
+        mainButton.press = { [weak self] in if let self { showPress(self.mainButton); press?(self.call == nil ? .dial : .end) } }
+        drawButtons()
         for f in [temp, clock, date] { f.font = tileFont; f.textColor = tileGray }
         for v in views { v.spacing = 14; v.alignment = .centerY }
         now.font = tileFont; now.textColor = NSColor(white: 1, alpha: 0.92)
         for f in [range, rain] { f.font = uiFont(10); f.textColor = tileGray }
         drop.image = MiniStatusView.symbol("drop.fill", 9, NSColor(white: 1, alpha: 0.38), L("rain"))
         views[2].spacing = 6
+        views[3].spacing = 8
         views[2].setCustomSpacing(14, after: now)
         views[2].setCustomSpacing(6, after: range)
         views[2].setCustomSpacing(3, after: drop)
@@ -367,20 +386,87 @@ final class MiniStatusView: NSView {
             slot.centerYAnchor.constraint(equalTo: centerYAnchor),
             heightAnchor.constraint(equalToConstant: 30),
         ])
-        let tap = NSClickGestureRecognizer(target: self, action: #selector(next(_:)))
+        let tap = NSClickGestureRecognizer(target: self, action: #selector(tapped(_:)))
         let swipe = NSPanGestureRecognizer(target: self, action: #selector(swiped(_:)))
+        if press != nil {
+            let hold = NSPressGestureRecognizer(target: self, action: #selector(holding(_:)))
+            hold.minimumPressDuration = 1
+            hold.allowedTouchTypes = .direct
+            addGestureRecognizer(hold)
+        }
         for g in [tap, swipe] as [NSGestureRecognizer] { g.allowedTouchTypes = .direct; addGestureRecognizer(g) }
         update(MonitorData.load())
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    @objc private func next(_ g: NSGestureRecognizer) { turn(1) }
+    var canDial: Bool { page == MiniStatusView.callPage && call == nil }
+
+    private var savedPage: Int {
+        let d = UserDefaults.standard
+        return press != nil && d.bool(forKey: MiniStatusView.savedCall) ? MiniStatusView.callPage : d.integer(forKey: MiniStatusView.saved) % MiniStatusView.pages
+    }
+
+    @objc private func holding(_ g: NSPressGestureRecognizer) {
+        switch g.state {
+        case .began:
+            held = true
+            // Both ends held together change the font. A call keeps its buttons.
+            guard !Chord.shared.active, call == nil else { return }
+            UserDefaults.standard.set(page != MiniStatusView.callPage, forKey: MiniStatusView.savedCall)
+            show(page: nil)
+            log("call button: \(canDial ? "shown" : "hidden")")
+            press?(.shown)
+        case .ended, .cancelled, .failed: DispatchQueue.main.async { self.held = false }
+        default: break
+        }
+    }
+
+    @objc private func tapped(_ g: NSGestureRecognizer) {
+        if held { return }
+        if page != MiniStatusView.callPage { turn(1); return }
+        // The button that calls turns into the one that hangs up: a second tap must not reach it.
+        guard Date().timeIntervalSince(changed) > 0.7 else { return }
+        let hit = { (v: NSView) in v.bounds.insetBy(dx: -4, dy: -2).contains(g.location(in: v)) }
+        guard let b = hit(mainButton) ? mainButton : call != nil && hit(micButton) ? micButton : nil else { return }
+        // After the touch is over: a notice opened from inside it left the holds waiting for its end forever.
+        DispatchQueue.main.async {
+            b.press()
+            self.gestureRecognizers.forEach { $0.isEnabled = false; $0.isEnabled = true }
+        }
+    }
+
+    // A call brings its buttons, wherever it was started; after it the corner goes back to what it was showing.
+    func update(call c: CallState?) {
+        guard press != nil, c != call else { return }
+        let was = call
+        call = c
+        if (was == nil) != (c == nil) {
+            changed = Date()
+            if c != nil { rest = page; page = MiniStatusView.callPage } else { page = rest }
+        }
+        // On its way out it keeps its look.
+        if page == MiniStatusView.callPage { drawButtons() }
+        slot.show(views[page])
+    }
+
+    private func drawButtons() {
+        micButton.show(mic: call)
+        mainButton.show(main: call)
+        // Alone, the button that calls keeps the place of the microphone empty, so nothing moves when the call starts.
+        NSAnimationContext.runAnimationGroup { c in
+            c.duration = window == nil ? 0 : 0.3
+            micButton.animator().alphaValue = call == nil ? 0 : 1
+        }
+        micButton.setAccessibilityElement(call != nil)
+    }
+
     @objc private func swiped(_ g: NSPanGestureRecognizer) {
         let x = g.translation(in: self).x
         if g.state == .ended, abs(x) > 20 { turn(x < 0 ? 1 : -1) }
     }
 
     private func turn(_ step: Int) {
+        guard page != MiniStatusView.callPage else { return }
         page = (page + step + MiniStatusView.pages) % MiniStatusView.pages
         UserDefaults.standard.set(page, forKey: MiniStatusView.saved)
         slot.show(views[page])
@@ -388,7 +474,9 @@ final class MiniStatusView: NSView {
 
     // For the demo: shows a page without remembering it.
     func show(page n: Int?) {
-        page = n ?? UserDefaults.standard.integer(forKey: MiniStatusView.saved) % MiniStatusView.pages
+        if call != nil { rest = n ?? savedPage; return }
+        page = n ?? savedPage
+        if page == MiniStatusView.callPage { drawButtons() }
         slot.show(views[page])
     }
 

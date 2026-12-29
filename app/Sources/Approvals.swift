@@ -6,6 +6,39 @@ func squircle(_ r: NSRect) -> CGPath {
     RoundedRectangle(cornerRadius: 12, style: .continuous).path(in: r.insetBy(dx: 0.5, dy: 0.5)).cgPath
 }
 
+func squircleImage(fill: NSColor = .black, stroke: NSColor? = NSColor(white: 1, alpha: 0.38), draw: @escaping (NSRect) -> Void) -> NSImage {
+    NSImage(size: NSSize(width: 56, height: 28), flipped: false) { r in
+        guard let g = NSGraphicsContext.current?.cgContext else { return false }
+        g.addPath(squircle(r))
+        g.setFillColor(fill.cgColor)
+        g.setStrokeColor((stroke ?? .clear).cgColor)
+        g.setLineWidth(1)
+        g.drawPath(using: stroke == nil ? .fill : .fillStroke)
+        draw(r)
+        return true
+    }
+}
+
+// The look of a press.
+func showPress(_ b: NSView) {
+    b.wantsLayer = true
+    let a = CAKeyframeAnimation(keyPath: "opacity")
+    a.values = [1, 0.6, 0.6, 1]
+    a.keyTimes = [0, 0.3, 0.6, 1]
+    a.duration = 0.45
+    b.layer?.add(a, forKey: "press")
+}
+
+func squircleButton(_ image: NSImage, label: String, target: AnyObject, action: Selector) -> NSButton {
+    let b = NSButton(image: image, target: target, action: action)
+    b.isBordered = false
+    // The Touch Bar adds room at the sides of a button; without it the buttons keep the stack's own spacing.
+    b.imageScaling = .scaleNone
+    b.widthAnchor.constraint(equalToConstant: image.size.width).isActive = true
+    b.setAccessibilityLabel(label)
+    return b
+}
+
 // Permission requests from Claude Code and Codex, received on a local socket from scripts/approve-hook.mjs.
 // The answer only ever travels from the app (a tap) back to the hook that asked.
 final class Approvals {
@@ -110,12 +143,7 @@ final class Approvals {
         guard let p = pending.first, p.session.hasPrefix("demo") else { return }
         for v in views {
             guard let b = (v as? NSStackView)?.arrangedSubviews.first(where: { $0 is NSButton }) else { continue }
-            b.wantsLayer = true
-            let a = CAKeyframeAnimation(keyPath: "opacity")
-            a.values = [1, 0.6, 0.6, 1]
-            a.keyTimes = [0, 0.3, 0.6, 1]
-            a.duration = 0.45
-            b.layer?.add(a, forKey: "press")
+            showPress(b)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
             guard let self, self.pending.first?.id == p.id else { return }
@@ -145,13 +173,12 @@ final class Approvals {
 
     // Approve is filled and light, deny is an outline like the open buttons.
     private func button(check: Bool, _ action: Selector) -> NSButton {
-        let image = NSImage(size: NSSize(width: 56, height: 28), flipped: false) { r in
-            guard let g = NSGraphicsContext.current?.cgContext else { return false }
-            g.addPath(squircle(r))
-            g.setFillColor(check ? NSColor(white: 0.9, alpha: 1).cgColor : .black)
-            g.setStrokeColor(NSColor(white: 1, alpha: 0.38).cgColor)
-            g.setLineWidth(1)
-            g.drawPath(using: check ? .fill : .fillStroke)
+        let image = check ? squircleImage(fill: NSColor(white: 0.9, alpha: 1), stroke: nil, draw: mark(true)) : squircleImage(draw: mark(false))
+        return squircleButton(image, label: L(check ? "Approve" : "Deny"), target: self, action: action)
+    }
+
+    private func mark(_ check: Bool) -> (NSRect) -> Void {
+        { r in
             (check ? NSColor.black : NSColor(white: 1, alpha: 0.9)).setStroke()
             let mark = NSBezierPath(); mark.lineWidth = check ? 1.8 : 1.6; mark.lineCapStyle = .round; mark.lineJoinStyle = .round
             let c = NSPoint(x: r.midX, y: r.midY)
@@ -162,14 +189,6 @@ final class Approvals {
                 mark.move(to: NSPoint(x: c.x - 3.8, y: c.y + 3.8)); mark.line(to: NSPoint(x: c.x + 3.8, y: c.y - 3.8))
             }
             mark.stroke()
-            return true
         }
-        let b = NSButton(image: image, target: self, action: action)
-        b.isBordered = false
-        // The Touch Bar adds room at the sides of a button; without it the two keep the stack's own spacing.
-        b.imageScaling = .scaleNone
-        b.widthAnchor.constraint(equalToConstant: image.size.width).isActive = true
-        b.setAccessibilityLabel(L(check ? "Approve" : "Deny"))
-        return b
     }
 }

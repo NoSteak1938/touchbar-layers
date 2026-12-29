@@ -49,7 +49,7 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         }
         if moved {
             log("location changed, refreshing weather")
-            Actions.run(ActionConfig(action: "refreshQuota", app: nil, url: nil, profile: nil))
+            Actions.run(ActionConfig(action: "refreshQuota"))
         }
     }
 

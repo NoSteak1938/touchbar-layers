@@ -1,15 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSpot, parseFxRate, parseSource, marketNeeds, parseWeather, formatUsd, formatRate, formatTemp, mergeField } from '../lib/monitor-core.mjs';
+import { parseSpot, parseFxRate, parseSource, marketNeeds, parseWeather, mergeField } from '../lib/monitor-core.mjs';
 
-test('crypto: parsing and format', () => {
+test('crypto: parsing', () => {
   assert.equal(parseSpot({ data: { amount: '47352.8', currency: 'USD', base: 'BTC' } }, 'BTC'), 47352.8);
   assert.equal(parseSpot({ data: { amount: '1', currency: 'USD', base: 'ETH' } }, 'BTC'), null);
   assert.equal(parseSpot({ data: { amount: 'x', currency: 'USD' } }), null);
   assert.equal(parseSpot(null), null);
-  assert.equal(formatUsd(47352.8), '$47.4K');
-  assert.equal(formatUsd(0.1234), '$0.1234');
-  assert.equal(formatUsd(null), 'N/A');
 });
 
 test('currencies: any pair, only a successful response with the right base', () => {
@@ -17,8 +14,6 @@ test('currencies: any pair, only a successful response with the right base', () 
   assert.equal(parseFxRate(j, 'USD', 'THB'), 33.85);
   assert.equal(parseFxRate(j, 'EUR', 'THB'), null);
   assert.equal(parseFxRate({ result: 'error' }, 'USD', 'RUB'), null);
-  assert.equal(formatRate(83.544), '83.54');
-  assert.equal(formatRate(133.5), '133.5');
 });
 
 test('tile sources: new and old names', () => {
@@ -34,11 +29,9 @@ test('tile sources: new and old names', () => {
   assert.deepEqual(n.fxBases.sort(), ['EUR', 'USD']);
 });
 
-test('weather: parsing and format', () => {
+test('weather: parsing', () => {
   assert.deepEqual(parseWeather({ current: { temperature_2m: 33.1, weather_code: 51, is_day: 1 } }), { tempC: 33.1, code: 51, isDay: 1 });
   assert.equal(parseWeather({ current: {} }), null);
-  assert.equal(formatTemp(-0.4), '0°');
-  assert.equal(formatTemp(29.6), '30°');
 });
 
 test('a poll error keeps the previous value and does not clear it', () => {

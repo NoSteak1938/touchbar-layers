@@ -40,6 +40,7 @@ If a number has a `~` in front and the bar turns gray, the data is more than 30 
 | Hold the meter | Fetches fresh numbers now |
 | Tap or swipe the 7d area | Switches between weekly use and context |
 | Tap or swipe the right corner | Next page: time, date, forecast |
+| Hold the right corner for a second | Shows or hides the [call button](#voice-calls) |
 | Hold both ends at once, half a second | Switches the font |
 | Tap ✕ | Closes the bar. A small usage bar icon stays in the Control Strip |
 | Tap that icon | Brings the bar back |
@@ -76,6 +77,7 @@ While the assistant works, the 7d area tells you what it's doing and for how lon
 | <img src="docs/screens/state-controlling.png" width="300" alt="Controlling, with an orange dot"> | It's using your screen or your Chrome. The dot pulses until it stops |
 | <img src="docs/screens/state-yourturn.png" width="300" alt="Your turn"> | It asked you something, or has a plan for you to read |
 | <img src="docs/screens/state-approve.png" width="300" alt="Run, with approve and deny buttons"> | It wants permission |
+| **On call** or **Muted**, with a breathing dot | You're on a voice call with Claude. See [Voice calls](#voice-calls) |
 | <img src="docs/screens/state-done.png" width="300" alt="Done, 25 seconds"> | Finished. Goes away after 5 seconds |
 | <img src="docs/screens/state-error.png" width="300" alt="Error"> | The turn failed. **Limit reached** looks the same |
 | <img src="docs/screens/state-closed.png" width="170" alt="Two buttons, one with the Claude icon and one with the ChatGPT icon"> | Both apps are closed. Tap one to open it, or to get it if it isn't on your Mac |
@@ -96,6 +98,16 @@ When Claude Code or Codex asks for permission, ✓ and ✕ appear next to a word
 - With more than one request waiting you'll see `1/2`.
 
 The bar tells you the *kind* of action, not the details. If you're not sure what you'd be allowing, read it on screen first.
+
+## Voice calls
+
+To call Claude, hold the right corner for a second until you see the button with five bars, and tap it. It brings the Claude app to the front and calls from the conversation that's open in the Code tab. The button stays there until you hold it for a second again.
+
+During a call in the Code tab, the bar says **On call**, and the right corner has two buttons: one mutes the microphone, the other, where the call button was, ends the call. They show up for calls you start in the app too, and when the call is over the corner goes back to what it was showing. Muting in Claude shows on the bar too, and it only mutes the call, not your Mac.
+
+The Claude app has no command for this, so the bar presses Claude's own buttons, and macOS requires the Accessibility permission for that. While the call button is showing, the app asks Claude to keep its buttons ready, so the call starts sooner, in about 3 seconds; hidden, it doesn't. Until you allow it the buttons are gray, and the first tap explains it. If an update of Claude renames its buttons, a tap just opens Claude.
+
+The buttons ignore taps for 0.7 seconds after a call starts or ends, so a double tap doesn't hang up.
 
 ## What you need
 
@@ -132,7 +144,7 @@ Want to see everything without waiting for it to happen? This plays a tour with 
 
 ```bash
 node scripts/demo.mjs          # everything
-node scripts/demo.mjs video    # the 40-second version, good for filming
+node scripts/demo.mjs video    # the 37-second version, good for filming
 ```
 
 To update, pull and run `./scripts/install.sh` again. Your layout and settings stay as they are. If you use the buttons, run `approvals.mjs on` again too.
@@ -145,12 +157,13 @@ Coming from the original? The installer removes its <kbd>Fn</kbd> menu and gives
 |---|---|---|
 | Location | Local temperature and forecast. macOS asks the first time | No. Say no and you get the city in `settings.json`, which is Cupertino until you change it |
 | Hooks in Claude Code and Codex | Tells the bar what's going on and carries your ✓ or ✕ | Only for activity and buttons |
+| Accessibility | Starts, mutes and ends voice calls with Claude. Asked for the first time you tap one of those buttons | Only for the call buttons |
 
-It doesn't ask for Accessibility, Screen Recording, Full Disk Access or your Keychain.
+It doesn't ask for Screen Recording, Full Disk Access or your Keychain.
 
 The installer also adds two things that start when you log in (the app and the collector that fetches the numbers) and a status line for Claude Code. If you already have a status line, yours stays.
 
-macOS may ask for your location again after an update. That's because the app is built on your Mac and isn't signed with a paid Apple certificate.
+macOS may ask for your location again after an update, and you'll need to allow Accessibility again if you use the call buttons. That's because the app is built on your Mac and isn't signed with a paid Apple certificate.
 
 ## Good to know
 
@@ -204,6 +217,7 @@ You can add, remove and reorder tiles in `profiles.json`. The types are `quota`,
 
 - **Your sign-ins aren't touched.** Claude's numbers come from Claude Code's own `/usage` command, and Codex's from its local app server. Checking them doesn't use up your limit.
 - **Your conversations stay put.** The hooks send the bar the name of the tool, the session's ID, how many tokens are in use and a short fingerprint of the request. Not your prompts, not your code. It all goes through a local socket only your user can open.
+- **Voice calls aren't listened to.** The bar sees that Claude is using the microphone, not what it hears. In Claude's window it looks only for the call, microphone and end buttons. Without the permission, it looks for the call's mark in the recent conversation files on your Mac, and keeps none of the text.
 - **Weather** sends your location to [Open-Meteo](https://open-meteo.com), rounded to about 11 km.
 - **Prices** on the Status layer come from Coinbase and open.er-api.com, and only for the tiles you have.
 
@@ -221,6 +235,7 @@ Your original Touch Bar settings come back, and the hooks, the status line and t
 ```bash
 node --test test/*.test.mjs
 swiftc app/Sources/Activity.swift test/activity/main.swift -o /tmp/activity-test && /tmp/activity-test
+swiftc $(ls app/Sources/*.swift | grep -v main.swift) test/call/main.swift -o /tmp/call-test && /tmp/call-test
 ./scripts/build-app.sh
 ```
 
@@ -229,5 +244,7 @@ The app is in `app/Sources`, the part that fetches the numbers is `ai-quota.mjs`
 ## Credits
 
 Thanks to [Genesius001](https://github.com/Genesius001) and everyone who contributed to the [original](https://github.com/Genesius001/touchbar-layers). [MIT license](LICENSE), same as theirs.
+
+The MacBook in the video is based on [Macbook Pro 13 inch 2020](https://sketchfab.com/3d-models/macbook-pro-13-inch-2020-efab224280fd4c3993c808107f7c0b38) by [timblewee](https://sketchfab.com/timblewee), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The lighting, the animation and the bar's picture were added.
 
 Not affiliated with Apple, Anthropic or OpenAI. Claude, ChatGPT, Codex and Touch Bar belong to their owners.

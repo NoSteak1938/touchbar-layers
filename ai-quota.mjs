@@ -1,13 +1,11 @@
 #!/usr/bin/env node
 // Claude and Codex limits collector for the Touch Bar. Node 18+, no dependencies.
-// Writes a cache; the widget (--widget) only reads the cache and never uses the network.
+// Writes a cache, which the Touch Bar app reads.
 //
 //   node ai-quota.mjs --once                 poll once and write the cache
 //   node ai-quota.mjs --daemon --interval 180
-//   node ai-quota.mjs --widget claude|codex  JSON for a BTT Shell Script widget
 //   node ai-quota.mjs --json                 show the cache
 //
-// Sources: --claude-source statusline|codexbar  --codex-source app-server|codexbar
 // Rules: never touch the Keychain or tokens. Claude data comes from `claude -p /usage` (it uses none of the limit),
 // and between polls from the Claude Code status line (scripts/claude-statusline.mjs writes only percentages and reset times).
 
@@ -16,7 +14,7 @@ import { promises as fs, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  normalizeClaude, claudeStatuslineToUsage, claudeUsageText, claudeSignedOut, normalizeCodex, normalizeCodexBar, renderTile, pollDue,
+  normalizeClaude, claudeStatuslineToUsage, claudeUsageText, claudeSignedOut, normalizeCodex, pollDue,
 } from './lib/quota-core.mjs';
 import { SOURCES, parseSource, marketNeeds, parseSpot, parseFxRate, parseWeather, mergeField } from './lib/monitor-core.mjs';
 
@@ -37,17 +35,14 @@ const CODEX_FALLBACKS = [
 ];
 
 function parseArgs(argv) {
-  const a = { interval: 180, claudeSource: 'statusline', codexSource: 'app-server' };
+  const a = { interval: 180 };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const next = () => argv[++i];
     if (k === '--once') a.once = true;
     else if (k === '--daemon') a.daemon = true;
     else if (k === '--interval') a.interval = Math.max(180, Number(next()) || 180);
-    else if (k === '--widget') a.widget = next();
     else if (k === '--json') a.json = true;
-    else if (k === '--claude-source') a.claudeSource = next();
-    else if (k === '--codex-source') a.codexSource = next();
     else if (k === '--codex-bin') a.codexBin = next();
     else if (k === '--only') a.only = next();
     else if (k === '--help' || k === '-h') a.help = true;
@@ -166,25 +161,22 @@ async function fetchCodexAppServer(args) {
   });
 }
 
-// ---------- CodexBar ----------
-async function fetchCodexBar(provider) {
-  const bin = (await which('codexbar')) ?? ['/opt/homebrew/bin/codexbar', '/usr/local/bin/codexbar'].find((p) => existsSync(p));
-  if (!bin) return { ok: false, error: 'codexbar_not_found', source: 'codexbar' };
-  const r = await run(bin, ['usage', '--provider', provider, '--format', 'json', '--json-only'], { timeout: 30000 });
-  const codes = { 2: 'provider_missing', 3: 'parse_error', 4: 'timeout' };
-  if (r.code !== 0) return { ok: false, error: codes[r.code] ?? `exit_${r.code}`, source: 'codexbar' };
-  let j; try { j = JSON.parse(r.stdout); } catch { return { ok: false, error: 'bad_json', source: 'codexbar' }; }
-  const entry = Array.isArray(j) ? j.find((e) => e.provider === provider) ?? j[0] : j;
-  const { windows } = normalizeCodexBar(entry);
-  return windows.length ? { ok: true, windows, source: 'codexbar' } : { ok: false, error: 'no_windows', source: 'codexbar' };
-}
-
 // ---------- Monitor: rates and weather ----------
 async function getJson(url) {
   try {
     const r = await fetch(url, { headers: { 'User-Agent': 'touchbar-layers/0.1' }, signal: AbortSignal.timeout(15000) });
     return r.ok ? await r.json() : null;
   } catch { return null; }
+}
+
+// The weather and the currencies change slowly: an answer serves for 10 minutes. Kept by address, so another place is asked for at once.
+const kept = new Map();
+async function getSlowJson(url) {
+  const k = kept.get(url);
+  if (k && Date.now() - k.at < 10 * 60_000) return k.json;
+  const json = await getJson(url);
+  if (json) kept.set(url, { at: Date.now(), json });
+  return json;
 }
 
 async function collectMonitor() {
@@ -214,8 +206,8 @@ async function collectMonitor() {
   const need = marketNeeds(profiles);
   const [cryptoJ, fxJ, wJ] = await Promise.all([
     Promise.all(need.crypto.map((s) => getJson(SOURCES.crypto(s)))),
-    Promise.all(need.fxBases.map((b) => getJson(SOURCES.fxBase(b)))),
-    Number.isFinite(w.lat) && Number.isFinite(w.lon) ? getJson(SOURCES.weather(w.lat, w.lon)) : null,
+    Promise.all(need.fxBases.map((b) => getSlowJson(SOURCES.fxBase(b)))),
+    Number.isFinite(w.lat) && Number.isFinite(w.lon) ? getSlowJson(SOURCES.weather(w.lat, w.lon)) : null,
   ]);
   const wx = parseWeather(wJ);
   const out = { version: 2 };
@@ -256,33 +248,29 @@ async function collect(args) {
   const tasks = [];
   if (want('claude')) {
     tasks.push((async () => {
-      if (args.claudeSource === 'statusline') {
-        const prev = cache.providers.claude;
-        let r = args.statuslineOnly ? null : await fetchClaudeUsage();
-        if (!r?.ok) {
-          const s = await fetchClaudeStatusline();
-          // Use the status line only when it has newer numbers. A missing or unchanged status line must not
-          // replace the cache, or hide why /usage failed (for example, an expired sign-in).
-          if (s.ok && (!prev?.fetchedAt || Date.parse(s.fetchedAt) > Date.parse(prev.fetchedAt))) r = s;
-          else if (!r && !prev) r = s;
-        }
-        if (r) cache.providers.claude = merge(prev, r, now);
-      } else if (args.claudeSource === 'codexbar') {
-        cache.providers.claude = merge(cache.providers.claude, await fetchCodexBar('claude'), now);
+      const prev = cache.providers.claude;
+      let r = args.statuslineOnly ? null : await fetchClaudeUsage();
+      if (!r?.ok) {
+        const s = await fetchClaudeStatusline();
+        // Use the status line only when it has newer numbers. A missing or unchanged status line must not
+        // replace the cache, or hide why /usage failed (for example, an expired sign-in).
+        if (s.ok && (!prev?.fetchedAt || Date.parse(s.fetchedAt) > Date.parse(prev.fetchedAt))) r = s;
+        else if (!r && !prev) r = s;
       }
+      if (r) cache.providers.claude = merge(prev, r, now);
     })());
   }
   if (want('codex')) {
     tasks.push((async () => {
-      const r = args.codexSource === 'codexbar' ? await fetchCodexBar('codex') : await fetchCodexAppServer(args);
-      cache.providers.codex = merge(cache.providers.codex, r, now);
+      cache.providers.codex = merge(cache.providers.codex, await fetchCodexAppServer(args), now);
     })());
   }
   if (want('monitor')) tasks.push(collectMonitor().catch((e) => console.error('monitor failed:', e?.message)));
   await Promise.all(tasks);
   cache.version = 1;
   cache.updatedAt = new Date(now).toISOString();
-  await writeCache(cache);
+  // The rates and the weather have their own file.
+  if (args.only !== 'monitor') await writeCache(cache);
   return cache;
 }
 
@@ -297,16 +285,7 @@ function summary(cache) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
-    console.log('usage: ai-quota.mjs --once | --daemon [--interval 180] | --widget claude|codex | --json');
-    return;
-  }
-  if (args.widget) {
-    const cache = await readCache();
-    const name = args.widget === 'codex' ? 'Codex' : 'Claude';
-    const staleAfterMs = 30 * 60_000;
-    const tile = renderTile(name, cache.providers?.[args.widget], { staleAfterMs });
-    delete tile.color;
-    process.stdout.write(JSON.stringify(tile));
+    console.log('usage: ai-quota.mjs --once | --daemon [--interval 180] | --json');
     return;
   }
   if (args.json) { console.log(JSON.stringify(await readCache(), null, 2)); return; }
@@ -327,7 +306,7 @@ async function main() {
       while (Date.now() < until) {
         await new Promise((r) => setTimeout(r, 15_000));
         const m = await mtime(CLAUDE_STATUSLINE_FILE);
-        if (args.claudeSource === 'statusline' && m !== seen) {
+        if (m !== seen) {
           seen = m;
           // Only the local status line file here: `claude -p /usage` starts Claude Code, so it runs once per interval.
           try { await collect({ ...args, only: 'claude', statuslineOnly: true }); } catch (e) { console.error('claude refresh failed:', e?.message); }

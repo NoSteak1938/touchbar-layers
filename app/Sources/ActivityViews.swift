@@ -7,7 +7,7 @@ final class FadeSlot: NSView {
     private var current: NSView
     private var next: NSView?
     private(set) var leaving: NSView?   // being wiped out: it must keep still
-    private static let wipeTime: TimeInterval = 0.5, edge: CGFloat = 28   // of each half of the wipe, whose edge is soft
+    static let wipeTime: TimeInterval = 0.5, edge: CGFloat = 28   // of each half of the wipe, whose edge is soft
 
     private let duration: TimeInterval   // of each half of the fade
 
@@ -32,7 +32,7 @@ final class FadeSlot: NSView {
         old.widthAnchor.constraint(equalToConstant: width).isActive = true
         pin(view)
         layoutSubtreeIfNeeded()
-        let edge = FadeSlot.edge, span = max(width, view.frame.width)
+        let span = max(width, view.frame.width)
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
             old.layer?.mask = nil
@@ -46,25 +46,30 @@ final class FadeSlot: NSView {
             self.next = nil
             if let wanted, wanted !== view { self.show(wanted) }
         }
-        let now = CACurrentMediaTime()
-        for (v, from, to, delay) in [(old, span + edge, -edge, 0), (view, -edge, span + edge, FadeSlot.wipeTime)] {
-            // Wide enough to cover the view from both sides; the soft edge is in the middle.
-            let mask = CAGradientLayer(), full = 2 * (span + edge)
-            mask.colors = [NSColor.white.cgColor, NSColor.clear.cgColor]
-            mask.startPoint = CGPoint(x: 0, y: 0.5); mask.endPoint = CGPoint(x: 1, y: 0.5)
-            mask.locations = [NSNumber(value: 0.5 - edge / 2 / full), NSNumber(value: 0.5 + edge / 2 / full)]
-            mask.bounds = CGRect(x: 0, y: 0, width: full, height: 60)
-            mask.position = CGPoint(x: to, y: 15)
-            let move = CABasicAnimation(keyPath: "position.x")
-            move.fromValue = from; move.toValue = to
-            move.duration = FadeSlot.wipeTime
-            move.beginTime = now + delay
-            move.fillMode = .backwards
-            move.timingFunction = CAMediaTimingFunction(controlPoints: 0.6, 0, 0.3, 1)
-            v.layer?.mask = mask
-            mask.add(move, forKey: "wipe")
-        }
+        FadeSlot.curtain(old, span: span, opening: false)
+        FadeSlot.curtain(view, span: span, opening: true, delay: FadeSlot.wipeTime)
         CATransaction.commit()
+    }
+
+    // One half of the wipe over `span` points, for a view that starts at `x` in them.
+    static func curtain(_ v: NSView, span: CGFloat, x: CGFloat = 0, opening: Bool, delay: TimeInterval = 0) {
+        let left = -edge - x, right = span + edge - x
+        // Wide enough to cover the view from both sides; the soft edge is in the middle.
+        let mask = CAGradientLayer(), full = 2 * (span + edge)
+        mask.colors = [NSColor.white.cgColor, NSColor.clear.cgColor]
+        mask.startPoint = CGPoint(x: 0, y: 0.5); mask.endPoint = CGPoint(x: 1, y: 0.5)
+        mask.locations = [NSNumber(value: 0.5 - edge / 2 / full), NSNumber(value: 0.5 + edge / 2 / full)]
+        mask.bounds = CGRect(x: 0, y: 0, width: full, height: 60)
+        mask.position = CGPoint(x: opening ? right : left, y: 15)
+        let move = CABasicAnimation(keyPath: "position.x")
+        move.fromValue = opening ? left : right; move.toValue = mask.position.x
+        move.duration = wipeTime
+        move.beginTime = CACurrentMediaTime() + delay
+        move.fillMode = .backwards
+        move.timingFunction = CAMediaTimingFunction(controlPoints: 0.6, 0, 0.3, 1)
+        v.wantsLayer = true
+        v.layer?.mask = mask
+        mask.add(move, forKey: "wipe")
     }
 
     private func pin(_ v: NSView) {
@@ -123,9 +128,11 @@ func dissolve(_ view: NSView) {
 // For the slow animations that run while the assistant works: half the drawing, and no visible difference.
 private let calmRate = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
 
-// The divider before the activity: a thin bar that turns into a pulsing dot while the assistant drives the screen.
+// The divider before the activity: a thin bar that turns into a dot while the assistant drives the screen (it pulses)
+// and during a voice call (it breathes, slower; gray and still when muted).
 final class DividerView: NSView {
-    enum Mode { case rest, working, controlling }
+    enum Mode { case rest, working, controlling, call, muted }
+    private var isDot: Bool { [.controlling, .call, .muted].contains(mode) }
     var mode = Mode.rest {
         didSet { if oldValue != mode { dissolve(self); needsDisplay = true; animate() } }
     }
@@ -150,12 +157,12 @@ final class DividerView: NSView {
     private func animate() {
         timer?.invalidate()
         layer?.removeAnimation(forKey: "pulse")
-        let target: CGFloat = mode == .controlling ? 1 : 0
+        let target: CGFloat = isDot ? 1 : 0
         if window == nil || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { morph = target; needsDisplay = true; return }
-        if mode == .controlling {
+        if mode == .controlling || mode == .call {
             let pulse = CABasicAnimation(keyPath: "opacity")
             pulse.fromValue = 1; pulse.toValue = 0.25
-            pulse.duration = 0.63; pulse.autoreverses = true; pulse.repeatCount = .infinity
+            pulse.duration = mode == .call ? 1.6 : 0.63; pulse.autoreverses = true; pulse.repeatCount = .infinity
             pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             pulse.preferredFrameRateRange = calmRate
             layer?.add(pulse, forKey: "pulse")
@@ -172,7 +179,7 @@ final class DividerView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let dot: CGFloat = 4.5   // fixed size: only the opacity pulses
         let w = 1.2 + (dot - 1.2) * morph, h = 13 + (dot - 13) * morph
-        (mode == .rest ? NSColor(white: 1, alpha: 0.33) : accent.box).setFill()
+        (mode == .rest ? NSColor(white: 1, alpha: 0.33) : mode == .muted ? tileGray : accent.box).setFill()
         NSBezierPath(roundedRect: NSRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h),
                      xRadius: w / 2, yRadius: w / 2).fill()
     }
@@ -359,6 +366,92 @@ final class ActivityView: NSStackView {
         let n = countText(tasks) ?? ""
         if count.stringValue != n { count.stringValue = n }
         count.isHidden = tasks < 2
+    }
+}
+
+// "On call", "Calling" or "Muted". The call's buttons are at the right corner.
+final class CallView: NSTextField {
+    private let accent: Accent
+
+    init(accent: Accent) {
+        self.accent = accent
+        super.init(frame: .zero)
+        isEditable = false; isBordered = false; drawsBackground = false
+        font = tileFont
+        wantsLayer = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(_ c: CallState) {
+        let s = L(c.connecting ? "Calling" : c.muted ? "Muted" : "On call")
+        guard s != stringValue else { return }
+        if !stringValue.isEmpty { dissolve(self) }
+        stringValue = s
+        textColor = c.muted ? tileGray : accent.text
+    }
+}
+
+enum CallPress { case shown, dial, mic, end }
+
+// The buttons of a call: a microphone, and the one that calls and then hangs up, in the same place.
+final class CallButton: NSImageView {
+    private var shown = ""
+    var press: () -> Void = {}
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func accessibilityPerformPress() -> Bool { press(); return true }
+
+    func show(mic c: CallState?) {
+        let gray = c.map { $0.locked || $0.connecting } ?? true, muted = c?.muted == true
+        set(gray ? "mic gray" : muted ? "muted" : "mic", label: muted ? "Turn on microphone" : "Turn off microphone",
+            gray ? CallButton.locked("mic.fill") : muted ? CallButton.icon("mic.slash.fill", .black, fill: NSColor(white: 0.9, alpha: 1), stroke: nil) : CallButton.icon("mic.fill"))
+    }
+
+    func show(main c: CallState?) {
+        guard let c else { set("dial", label: "Call Claude", CallButton.bars); return }
+        set(c.locked ? "end gray" : "end", label: "End call",
+            c.locked ? CallButton.locked("phone.down.fill") : CallButton.icon("phone.down.fill", .white, fill: .systemRed, stroke: nil))
+    }
+
+    private func set(_ key: String, label: String, _ make: @autoclosure () -> NSImage) {
+        guard key != shown else { return }
+        if !shown.isEmpty { dissolve(self) }
+        shown = key
+        image = make()
+        setAccessibilityLabel(L(label))
+    }
+
+    private static func locked(_ name: String) -> NSImage { icon(name, NSColor(white: 0.42, alpha: 1), stroke: NSColor(white: 1, alpha: 0.24)) }
+
+    private static func icon(_ name: String, _ color: NSColor = NSColor(white: 1, alpha: 0.9), fill: NSColor = .black,
+                             stroke: NSColor? = NSColor(white: 1, alpha: 0.38)) -> NSImage {
+        squircleImage(fill: fill, stroke: stroke) { r in
+            guard let s = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 13, weight: .regular).applying(.init(paletteColors: [color]))) else { return }
+            s.draw(in: NSRect(x: r.midX - s.size.width / 2, y: r.midY - s.size.height / 2, width: s.size.width, height: s.size.height))
+        }
+    }
+
+    // The five bars of Claude's own voice button.
+    private static var bars: NSImage {
+        squircleImage { r in
+            NSColor(white: 0.9, alpha: 1).setStroke()
+            let bars = NSBezierPath()
+            bars.lineWidth = 1.5
+            bars.lineCapStyle = .round
+            for (i, h) in [0.4, 2.5, 6.4, 2.5, 0.4].enumerated() {
+                let x = r.midX + CGFloat(i - 2) * 3.4
+                bars.move(to: NSPoint(x: x, y: r.midY - h)); bars.line(to: NSPoint(x: x, y: r.midY + h))
+            }
+            bars.stroke()
+        }
     }
 }
 

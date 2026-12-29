@@ -8,43 +8,6 @@
 import AppKit
 import notify
 
-// Hidden shortcut: hold the left and the right side of our bar together.
-final class Chord: NSObject {
-    static let shared = Chord()
-    var onChord: () -> Void = {}
-    private(set) var active = false   // taps and long presses are ignored meanwhile
-    private var held: Set<String> = []
-    private var recognizers: [String: NSPressGestureRecognizer] = [:]
-
-    func attach(to view: NSView, side: String) {
-        let g = NSPressGestureRecognizer(target: self, action: #selector(press(_:)))
-        g.allowedTouchTypes = .direct
-        g.minimumPressDuration = 0.5
-        view.addGestureRecognizer(g)
-        recognizers[side] = g
-        held.remove(side)   // the release of a hold on the previous bar never arrives
-    }
-    func enable(_ side: String, _ on: Bool) { recognizers[side]?.isEnabled = on }
-
-    @objc private func press(_ g: NSPressGestureRecognizer) {
-        guard let side = recognizers.first(where: { $0.value === g })?.key else { return }
-        switch g.state {
-        case .began:
-            held.insert(side)
-            log("chord: \(side) held")
-            guard held.count == 2, !active else { return }
-            active = true
-            onChord()
-            // The bar is rebuilt, so the release may never arrive.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.held = []; self.active = false }
-        case .ended, .cancelled, .failed:
-            held.remove(side)
-        default:
-            break
-        }
-    }
-}
-
 // Item wrapper: short and long press from the configuration.
 final class TapView: NSView {
     let onTap: ActionConfig?
@@ -85,12 +48,16 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     static let trayId = "com.touchbarlayers.tray"
     let notifyName = "com.touchbarlayers.profile-changed"
     let approvals = Approvals()
+    let calls = Calls()
+    // During the demo only its own made-up call shows.
+    private var call: CallState? { demo.map(\.call) ?? calls.state }
     var activities = Dictionary(uniqueKeysWithValues: Provider.all.map { ($0, Activity()) })
     var slot: FadeSlot?
     private var slotViews: [String: NSView] = [:]
     private var quotaItem: ItemConfig?
     private var approvalKey: String?
     private var approvalViews: [ObjectIdentifier: NSView] = [:]   // one for each meter: a view has a single place
+    private var callViews: [ObjectIdentifier: CallView] = [:]
     // The layout's own assistant; the meter moves to the other one while that is the one in use.
     var configured: String { profile(active)?.items?.first { $0.type == "quota" }?.provider ?? "claude" }
     private var shownSlot = ""
@@ -98,6 +65,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     // shortcut: with both assistants working, the one with the latest event is shown; upgrade when the bar can hold two.
     var provider: String {
         if let p = approvals.provider { return p }
+        if call != nil { return "claude" }
         let busy = Provider.all.filter { activities[$0]!.state() != .idle }
         if let p = busy.max(by: { activities[$0]!.lastEvent < activities[$1]!.lastEvent }) { return p }
         if !Provider.isOpen(configured), let p = Provider.all.first(where: { meterReady($0) }) { return p }
@@ -129,10 +97,12 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         var activities: [String: Activity]
         var last = Date()
         var closed = false, both = false, font = false
+        var call: CallState?
+        var layer: String   // the one to go back to
         // Percent used, minutes left and tokens; "tween" moves them little by little.
         var values = ["claude.5h": 42.0, "claude.7d": 18, "claude.5hLeft": 119, "claude.7dLeft": 5070, "claude.context": 0,
                       "codex.5h": 42.0, "codex.7d": 18, "codex.5hLeft": 119, "codex.7dLeft": 5070]
-        var tweens: [String: (from: Double, to: Double, start: Date, time: Double, ramp: Bool)] = [:]
+        var tweens: [String: (from: Double, to: Double, start: Date, time: Double)] = [:]
     }
     private var demo: Demo?
     private var demoTimer: Timer?
@@ -140,11 +110,12 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     private func demoStep(_ step: String, _ msg: [String: String]) {
         if step == "end" { endDemo(); return }
         if demo == nil {
-            demo = Demo(activities: activities)
+            demo = Demo(activities: activities, layer: active)
             for p in Provider.all { activities[p]!.reset() }
             QuotaView.demoPage = .week
             QuotaLogic.steady = true
             QuotaView.forgetNotices()
+            if let main = config.profiles.first(where: { $0.items?.contains { $0.type == "quota" } ?? false }), main.id != active { active = main.id; apply() }
         }
         demo!.last = Date()
         demo!.closed = step == "closed"
@@ -157,37 +128,70 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         case "alarm": demo!.values["claude.5h"] = 92
         case "calm": demo!.values["claude.5h"] = 42; demo!.values["claude.7d"] = 18
         case "weekalarm": demo!.values["claude.7d"] = 91
+        case "call": demo!.call = CallState()
+        case "dial": miniViews.forEach { showPress($0.mainButton) }; demo!.call = CallState(connecting: true)
+        case "calllocked": demo!.call = CallState(locked: true)
+        case "mute", "unmute", "hangup":
+            miniViews.forEach { showPress(step == "hangup" ? $0.mainButton : $0.micButton) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                self.demo?.call = step == "hangup" ? nil : CallState(muted: step == "mute")
+                self.renderActivity()
+            }
         case "press": approvals.pressDemo(in: Array(approvalViews.values))
         case "speed": for p in Provider.all { activities[p]!.speed = Double(msg["over"] ?? "") ?? 1 }
         case "tween":
             let time = Double(msg["over"] ?? "") ?? 0
-            for (k, v) in demo!.values { if let to = msg[k].flatMap(Double.init) { demo!.tweens[k] = (v, to, Date(), time, msg["curve"] == "ramp") } }
+            for (k, v) in demo!.values { if let to = msg[k].flatMap(Double.init) { demo!.tweens[k] = (v, to, Date(), time) } }
             if demoTimer == nil {
                 demoTimer = Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { [weak self] _ in self?.demoFrame() }
             }
         case "week", "context": QuotaView.demoPage = QuotaView.Page(rawValue: step)
         case "font": demo!.font.toggle(); toggleFont()
-        case "page0", "page1", "page2": miniViews.forEach { $0.show(page: Int(step.suffix(1))) }
+        case "layer": wipe(to: msg["over"] ?? "")
+        case "vpn": vpnViews.forEach { dissolve($0); $0.update(on: true) }
+        case "page0", "page1", "page2", "page3": miniViews.forEach { $0.show(page: Int(step.suffix(1))) }
         case "pt", "es", "en": demoLanguage = step
         default: break
         }
         refreshQuota()
     }
 
-    // Slow start, a burst in the middle, soft landing.
-    private static func snap(_ x: Double) -> Double { x < 0.5 ? 16 * pow(x, 5) : 1 - pow(2 - 2 * x, 5) / 2 }
-    // Speed ramp: shoots off, almost stops a third of the way, shoots off again.
-    private static func ramp(_ x: Double) -> Double {
-        if x < 0.25 { return 0.34 * snap(x / 0.25) }
-        if x < 0.6 { return 0.34 + 0.08 * (x - 0.25) / 0.35 }
-        return 0.42 + 0.58 * snap((x - 0.6) / 0.4)
+    // Leaves and arrives slowly, with no jolt in between.
+    private static func ease(_ x: Double) -> Double { x * x * x * (x * (6 * x - 15) + 10) }
+
+    // The whole bar closes at the left and opens from there as another layer.
+    private func wipe(to id: String) {
+        guard profile(id) != nil, id != active, !entering else { return }
+        let curtain = { [weak self] (opening: Bool) in
+            guard let self, let bar = self.bar else { return }
+            let views = bar.defaultItemIdentifiers.compactMap { bar.item(forIdentifier: $0)?.view }
+            let at = views.map { $0.convert($0.bounds, to: nil) }
+            let start = at.map(\.minX).min() ?? 0, span = (at.map(\.maxX).max() ?? 0) - start
+            for (v, r) in zip(views, at) { v.alphaValue = 1; FadeSlot.curtain(v, span: span, x: r.minX - start, opening: opening) }
+            if opening { DispatchQueue.main.asyncAfter(deadline: .now() + FadeSlot.wipeTime) { views.forEach { $0.layer?.mask = nil } } }
+        }
+        entering = true
+        curtain(false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + FadeSlot.wipeTime) { [weak self] in
+            guard let self else { return }
+            // The demo can end halfway.
+            if self.demo != nil {
+                self.active = id
+                self.apply(inPlace: true)
+                // Made now, not when the bar gets to them.
+                self.bar?.defaultItemIdentifiers.forEach { _ = self.bar?.item(forIdentifier: $0) }
+                self.batteryViews.forEach { $0.show(84) }
+            }
+            // The new items need a moment to find their places.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { self.entering = false; curtain(true) }
+        }
     }
 
     private func demoFrame() {
         guard demo != nil else { return }
         for (k, t) in demo!.tweens {
             let x = t.time > 0 ? min(1, Date().timeIntervalSince(t.start) / t.time) : 1
-            demo!.values[k] = t.from + (t.to - t.from) * (t.ramp ? App.ramp(x) : App.snap(x))
+            demo!.values[k] = t.from + (t.to - t.from) * App.ease(x)
             if x >= 1 { demo!.tweens[k] = nil }
         }
         if demo!.tweens.isEmpty { demoTimer?.invalidate(); demoTimer = nil }
@@ -207,6 +211,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         activities = d.activities
         miniViews.forEach { $0.show(page: nil) }
         if d.font { toggleFont() }
+        if d.layer != active { active = d.layer; apply() }
         refreshQuota()
     }
 
@@ -243,6 +248,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     var tick: Timer?
     private var beat: Timer?
     private var checkingVPN = false
+    private var entering = false   // the new layer waits, hidden, for the wipe to open
     private var marked = Date.distantPast
     private var cacheChanged = false
 
@@ -264,6 +270,9 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             self.renderActivity()
         }
         approvals.start()
+        calls.onChange = { [weak self] in self?.renderActivity() }
+        calls.canDial = { [weak self] in self?.miniViews.contains { $0.canDial } == true }
+        calls.start()
 
         notify_register_dispatch(notifyName, &notifyToken, DispatchQueue.main) { [weak self] _ in self?.reloadState() }
         NotificationCenter.default.addObserver(forName: .tblSwitchProfile, object: nil, queue: .main) { [weak self] n in
@@ -281,7 +290,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
                     Provider.refreshOpen()
                     if !Provider.isOpen(p) { self.activities[p]?.reset() }
                     // The collector rests while both apps are closed.
-                    else if name == NSWorkspace.didLaunchApplicationNotification { Actions.run(ActionConfig(action: "refreshQuota", app: nil, url: nil, profile: nil)) }
+                    else if name == NSWorkspace.didLaunchApplicationNotification { Actions.run(ActionConfig(action: "refreshQuota")) }
                     self.renderActivity()
                 }
             }
@@ -290,7 +299,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         // After sleep, ask for fresh data right away, before the old data turns gray.
         ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.location?.refresh()
-            Actions.run(ActionConfig(action: "refreshQuota", app: nil, url: nil, profile: nil))
+            Actions.run(ActionConfig(action: "refreshQuota"))
         }
         ws.addObserver(self, selector: #selector(reapply), name: NSWorkspace.screensDidWakeNotification, object: nil)
         ws.addObserver(self, selector: #selector(reapply), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
@@ -345,6 +354,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     func select(_ id: String) {
         guard profile(id) != nil else { return }
         active = id
+        demo?.layer = id
         writeState()
         apply()
     }
@@ -356,10 +366,13 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
     // MARK: rendering
 
-    func apply() {
-        if let old = bar { PrivateTB.dismiss(old); bar = nil }
+    // inPlace: the bar stays open and only its items change, so the Control Strip does not move.
+    // shortcut: the bar keeps the items it made, so a layer can come in this way only once; reopen it to show one again.
+    func apply(inPlace: Bool = false) {
+        let open = inPlace ? bar : nil
+        if open == nil, let old = bar { PrivateTB.dismiss(old); bar = nil }
         quotaViews = []; valueViews = []; clockViews = []; vpnViews = []; batteryViews = []; diskViews = []; weatherIcons = []; miniViews = []
-        slot = nil; slotViews = [:]; shownSlot = ""; quotaItem = nil; approvalKey = nil; approvalViews = [:]
+        slot = nil; slotViews = [:]; shownSlot = ""; quotaItem = nil; approvalKey = nil; approvalViews = [:]; callViews = [:]
         updateStatusMenu()
         scheduleLocal()
         let p = profile(active)
@@ -368,7 +381,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             PrivateTB.setControlStripPresence(App.trayId, false)
             return
         }
-        let b = NSTouchBar()
+        let b = open ?? NSTouchBar()
         b.delegate = self
         // The flexibleSpace type is the system flexible space: it pushes blocks to the edges and the center.
         // Skip icons of apps that are not on this Mac (the default layout is the same for everyone).
@@ -380,6 +393,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             return it.type == "flexibleSpace" ? .flexibleSpace : NSTouchBarItem.Identifier("tbl.\(p.id).\(i)")
         }
         bar = b
+        if open != nil { return }
         PrivateTB.setControlStripPresence(App.trayId, true)
         PrivateTB.present(b, placement: placement, trayId: App.trayId)
     }
@@ -396,6 +410,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             Chord.shared.attach(to: s, side: "left")
             let item = NSCustomTouchBarItem(identifier: id)
             item.view = s
+            if entering { s.alphaValue = 0 }
             DispatchQueue.main.async { [weak self] in self?.renderActivity() }
             return item
         }
@@ -428,7 +443,10 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         case "weatherIcon":
             let w = WeatherIconView(); w.update(MonitorData.load()); weatherIcons.append(w); content = w
         case "miniStatus":
-            let m = MiniStatusView(); miniViews.append(m); content = m
+            // Only where the call's own buttons can show.
+            let m = MiniStatusView(press: p.items?.contains { $0.type == "quota" } == true ? { [weak self] in if self?.demo == nil { self?.calls.press($0) } } : nil)
+            m.update(call: call)
+            miniViews.append(m); content = m
             Chord.shared.attach(to: m, side: "right")
         case "clock":
             let c = ClockView(); c.update(); clockViews.append(c); content = c
@@ -449,6 +467,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         let tap = TapView(content: content, onTap: cfg.onTap, onLong: cfg.onLongPress)
         if touchBar.defaultItemIdentifiers.first == id { Chord.shared.attach(to: tap, side: "left") }
         item.view = tap
+        if entering { tap.alphaValue = 0 }
         return item
     }
 
@@ -469,7 +488,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             quotaViews.append(qv)
             let row = NSStackView(views: bothOpen ? [ProviderIcon(p), qv] : [qv])
             row.spacing = 10
-            let own = p == configured ? quotaItem?.onTap : ActionConfig(action: "launchApp", app: Provider.appIds(p).first, url: nil, profile: nil)
+            let own = p == configured ? quotaItem?.onTap : ActionConfig(action: "launchApp", app: Provider.appIds(p).first)
             let tap = TapView(content: row, onTap: own, onLong: quotaItem?.onLongPress)
             tap.takesTap = { [weak qv] in qv?.turn(at: $0) ?? false }
             if let w = quotaItem?.width { qv.widthAnchor.constraint(equalToConstant: w).isActive = true }
@@ -504,7 +523,6 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         })
     }
 
-
     func renderActivity() {
         // The demo script stopped halfway.
         if let d = demo, Date().timeIntervalSince(d.last) > 20 { endDemo(); return }   // draws again by itself
@@ -512,6 +530,8 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             approvalKey = approvals.key
             approvalViews = [:]
         }
+        if call == nil { callViews = [:] }
+        miniViews.forEach { $0.update(call: call) }
         let shown = "\(slotMode(provider)) \(approvalKey ?? "")"
         let target = slot != nil && shown != shownSlot ? slotView() : nil
         Chord.shared.enable("left", !approvals.waiting)
@@ -526,7 +546,14 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
                 buttons = approvalViews[ObjectIdentifier(v)] ?? approvals.makeView()
                 approvalViews[ObjectIdentifier(v)] = buttons
             }
-            v.show(a.state(), approval: buttons, context: a.context, tasks: a.tasks())
+            let call = v.provider == "claude" ? self.call : nil
+            if let call, buttons == nil {
+                let c = callViews[ObjectIdentifier(v)] ?? CallView(accent: Provider.accent(v.provider))
+                c.update(call)
+                callViews[ObjectIdentifier(v)] = c
+                buttons = c
+            }
+            v.show(a.state(), approval: buttons, call: call, context: a.context, tasks: a.tasks())
         }
         // Last, so the new view comes in complete. Another assistant wipes in; anything else fades.
         if let target {
@@ -553,22 +580,8 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     // Stand in for the usage meter while both apps are closed: one icon each, in a gray squircle outline.
     private func openButtons() -> NSView {
         let stack = NSStackView(views: Provider.all.map { p in
-            let image = NSImage(size: NSSize(width: 56, height: 28), flipped: false) { r in
-                guard let g = NSGraphicsContext.current?.cgContext else { return false }
-                g.addPath(squircle(r))
-                g.setFillColor(NSColor.black.cgColor)
-                g.setStrokeColor(NSColor(white: 1, alpha: 0.38).cgColor)
-                g.setLineWidth(1)
-                g.drawPath(using: .fillStroke)
-                ProviderIcon.draw(p, in: r)
-                return true
-            }
-            let b = NSButton(image: image, target: self, action: #selector(openAssistant(_:)))
+            let b = squircleButton(squircleImage { ProviderIcon.draw(p, in: $0) }, label: L("Open") + " " + Provider.name(p), target: self, action: #selector(openAssistant(_:)))
             b.identifier = NSUserInterfaceItemIdentifier(p)
-            b.isBordered = false
-            b.imageScaling = .scaleNone
-            b.widthAnchor.constraint(equalToConstant: image.size.width).isActive = true
-            b.setAccessibilityLabel(L("Open") + " " + Provider.name(p))
             return b
         })
         stack.spacing = 8
@@ -605,8 +618,9 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     func refreshLocal() {
         clockViews.forEach { $0.update() }
         miniViews.forEach { $0.tick() }
-        batteryViews.forEach { $0.update() }
         diskViews.forEach { $0.update() }
+        if demo != nil { return }
+        batteryViews.forEach { $0.update() }
         refreshVPN()
     }
 

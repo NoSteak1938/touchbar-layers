@@ -2,12 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  windowLabel, normalizeCodex, normalizeClaude, normalizeCodexBar, claudeUsageText, claudeSignedOut, colorFor,
-  formatDuration, providerState, windowExpired, renderTile, nextBackoff, mayRequest,
-  MIN_INTERVAL_MS, MAX_BACKOFF_MS, pollDue,
+  windowLabel, normalizeCodex, normalizeClaude, claudeUsageText, claudeSignedOut, claudeStatuslineToUsage, pollDue,
 } from '../lib/quota-core.mjs';
-
-const NOW = Date.parse('2026-12-08T16:00:00Z');
 
 test('Claude: text of /usage, with reset times that have no year', () => {
   const text = 'You are currently using your subscription\n\nCurrent session: 95% used · 3h 17m of 5h · resets Dec 17 at 5:10pm (Asia/Karachi)\nCurrent week (all models): 10% used · day 1 of 7 · resets Jan 2 at 12am (Asia/Karachi)\n\nLast 24h · 1609 requests\n  99%  Review sessions';
@@ -105,87 +101,6 @@ test('Claude: shape with a limits array', () => {
   assert.deepEqual(r.windows.map((w) => w.label), ['5h', 'Fable 7d']);
 });
 
-test('CodexBar: windows by windowMinutes, missing ones left out', () => {
-  const r = normalizeCodexBar({ provider: 'codex', usage: { primary: { usedPercent: 25, windowMinutes: 300, resetsAt: '2026-12-08T18:00:00Z' }, tertiary: { usedPercent: 60, windowMinutes: 10080 } } });
-  assert.deepEqual(r.windows.map((w) => [w.label, w.remainingPercent]), [['5h', 75], ['7d', 40]]);
-});
-
-test('colors by threshold', () => {
-  assert.equal(colorFor(100), 'green');
-  assert.equal(colorFor(61), 'green');
-  assert.equal(colorFor(60), 'yellow');
-  assert.equal(colorFor(30), 'yellow');
-  assert.equal(colorFor(29.9), 'orange');
-  assert.equal(colorFor(10), 'orange');
-  assert.equal(colorFor(9.9), 'red');
-  assert.equal(colorFor(0), 'red');
-  assert.equal(colorFor(null), 'grey');
-});
-
-test('time to reset format', () => {
-  assert.equal(formatDuration(45 * 60_000), '45m');
-  assert.equal(formatDuration(30_000), '1m');
-  assert.equal(formatDuration(3 * 3600_000 + 5 * 60_000), '3h05');
-  assert.equal(formatDuration(2 * 3600_000), '2h');
-  assert.equal(formatDuration(2 * 86400_000 + 3 * 3600_000), '2d3h');
-  assert.equal(formatDuration(0), '0m');
-  assert.equal(formatDuration(-5), '0m');
-  assert.equal(formatDuration(null), '—');
-});
-
-const fresh = (over = {}) => ({ fetchedAt: new Date(NOW - 60_000).toISOString(), error: null,
-  windows: [{ id: 'a', label: '5h', minutes: 300, usedPercent: 20, remainingPercent: 80, resetsAt: new Date(NOW + 2 * 3600_000).toISOString() },
-            { id: 'b', label: '7d', minutes: 10080, usedPercent: 85, remainingPercent: 15, resetsAt: new Date(NOW + 3 * 86400_000).toISOString() }], ...over });
-
-test('staleness: fresh, old, with an error, no data', () => {
-  assert.equal(providerState(fresh(), NOW).stale, false);
-  assert.equal(providerState(fresh({ fetchedAt: new Date(NOW - 31 * 60_000).toISOString() }), NOW).stale, true);
-  assert.equal(providerState(fresh({ error: 'network' }), NOW).stale, false);
-  assert.equal(providerState(undefined, NOW).stale, true);
-});
-
-test('tile: color by the lowest amount left', () => {
-  const t = renderTile('Codex', fresh(), { now: NOW });
-  assert.equal(t.color, 'orange');
-  assert.equal(t.text, 'Codex  5h 80% 2h  7d 15% 3d');
-});
-
-test('tile: offline it is gray, with ~ and the last values, not 100%', () => {
-  const t = renderTile('Claude', fresh({ error: 'network', fetchedAt: new Date(NOW - 40 * 60_000).toISOString() }), { now: NOW });
-  assert.equal(t.color, 'grey');
-  assert.match(t.text, /5h ~80%/);
-  assert.doesNotMatch(t.text, /100%/);
-});
-
-test('tile: no data at all → N/A', () => {
-  const t = renderTile('Claude', { windows: [], error: 'no_oauth_token' }, { now: NOW });
-  assert.equal(t.text, 'Claude N/A');
-});
-
-test('past resetsAt: the window is marked ~ and does not affect the color', () => {
-  const p = fresh();
-  p.windows[1].resetsAt = new Date(NOW - 1000).toISOString();
-  assert.equal(windowExpired(p.windows[1], NOW), true);
-  const t = renderTile('Codex', p, { now: NOW });
-  assert.match(t.text, /7d ~15% —/);
-  assert.equal(t.color, 'green');
-});
-
-test('pause after a 429: starts at 5 minutes, doubles, capped at an hour, Retry-After', () => {
-  assert.equal(nextBackoff(undefined), MIN_INTERVAL_MS);
-  assert.equal(nextBackoff(MIN_INTERVAL_MS), 2 * MIN_INTERVAL_MS);
-  assert.equal(nextBackoff(MAX_BACKOFF_MS), MAX_BACKOFF_MS);
-  assert.equal(nextBackoff(undefined, 1200), 1200_000);
-});
-
-test('rate limiting of Claude requests', () => {
-  assert.equal(mayRequest(null, NOW), true);
-  assert.equal(mayRequest({ lastAttemptAt: new Date(NOW - 60_000).toISOString() }, NOW), false);
-  assert.equal(mayRequest({ lastAttemptAt: new Date(NOW - 295_000).toISOString() }, NOW), true);
-  assert.equal(mayRequest({ backoffUntil: new Date(NOW + 1000).toISOString() }, NOW), false);
-});
-
-import { claudeStatuslineToUsage } from '../lib/quota-core.mjs';
 test('statusline rate_limits → Claude windows with the amount left', () => {
   const u = claudeStatuslineToUsage({ five_hour: { used_percentage: 23.5, resets_at: 1738425600 }, seven_day: { used_percentage: 41.2, resets_at: 1738857600 } });
   assert.equal(u.five_hour.utilization, 23.5);

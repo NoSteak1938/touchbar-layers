@@ -57,10 +57,9 @@ fi
 
 # 3. Working copy of the collector and scripts (the project folder can be moved after installation).
 say "copying files"
-rm -rf "$RUNTIME.new" && mkdir -p "$RUNTIME.new/scripts" "$RUNTIME.new/config"
+rm -rf "$RUNTIME.new" && mkdir -p "$RUNTIME.new/config"
 cp -R "$ROOT/ai-quota.mjs" "$ROOT/lib" "$RUNTIME.new/"
 cp "$ROOT/config/settings.json" "$ROOT/config/profiles.json" "$RUNTIME.new/config/"
-cp "$ROOT"/scripts/{claude-statusline.mjs,claude-cli.sh} "$RUNTIME.new/scripts/"
 cp "$ROOT/scripts/claude-statusline.mjs" "$ROOT/scripts/tbl-switch.sh" "$SUPPORT/bin/"
 [ -f "$SUPPORT/settings.json" ] || cp "$ROOT/config/settings.json" "$SUPPORT/settings.json"
 # The user's own layout is replaced only with --reset-profiles.

@@ -1,6 +1,6 @@
 // Touch Bar demo, about 1 min 50 s: every function, with made-up data. Nothing is run or approved for real, and what
 // the bar showed before comes back at the end. Usage: node scripts/demo.mjs          every function
-//                                                  node scripts/demo.mjs video    a 40 s story, animated, to be filmed
+//                                                  node scripts/demo.mjs video    a 37 s tour, animated, to be filmed
 import net from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -99,46 +99,41 @@ async function main() {
   await demo("closed"); await wait(3000);
 }
 
-// A task from start to end, told in about 40 s: Claude, then ChatGPT, then back and forth. Times are in seconds from the start.
+// The tool in 37 s: a task with Claude, its context, a task with ChatGPT, then the other layers. Times are in seconds from the start.
 async function video() {
-  const set = (values, over = 0, curve = "snap") => send("Demo", "tween", { over: String(over), curve, ...Object.fromEntries(Object.entries(values).map(([k, v]) => [k, String(v)])) });
+  const set = (values, over = 0) => send("Demo", "tween", { over: String(over), ...Object.fromEntries(Object.entries(values).map(([k, v]) => [k, String(v)])) });
+  const layer = (id) => send("Demo", "layer", { over: id });
   const codex = { provider: "codex" };
-  const empty = { "claude.5h": 0, "claude.7d": 0, "claude.5hLeft": 300, "claude.7dLeft": 10080, "codex.5h": 6, "codex.7d": 9, "codex.5hLeft": 270, "codex.7dLeft": 7900 };
+  const empty = { "claude.5h": 0, "claude.7d": 0, "claude.5hLeft": 300, "claude.7dLeft": 10080, "codex.5h": 4, "codex.7d": 9, "codex.5hLeft": 270, "codex.7dLeft": 7900 };
   const ask = (provider) => open({ type: "ask", provider, session: "demo", event: "PermissionRequest", tool: "Bash", call: "demo" }).then((c) => c.resume());
 
   await demo("start"); await demo("en"); await demo("page0"); await set(empty);
   await send("Demo", "speed", { over: "6" });
   for (let i = 5; i > 0; i--) { process.stdout.write(`\rStarting in ${i}...`); await wait(1000); }
-  console.log("\rRolling: about 40 s");
+  console.log("\rRolling: 37 s");
 
   const start = Date.now();
   const at = (s, ...steps) => wait(Math.max(0, start + s * 1000 - Date.now())).then(async () => { for (const step of steps) await step(); });
 
-  // Claude: the bars shoot up, still behind the time marker.
-  await at(0.3, () => set({ "claude.5h": 30, "claude.7d": 21, "claude.5hLeft": 168, "claude.7dLeft": 6100 }, 1.5));
-  await at(2.8, () => send("UserPromptSubmit"));
-  await at(4.8, () => send("PreToolUse", "Edit"));
-  // Too fast: the use catches up with the marker (46%), hangs there, and shoots past it.
-  await at(5.6, () => set({ "claude.5h": 74, "claude.5hLeft": 158 }, 2.4, "ramp"));
-  await at(9, () => ask("claude"));
-  await at(10.8, () => demo("press"));
-  await at(11.4, () => send("Stop"));
-  // ChatGPT wipes in, now with the icon that tells the two apart, and goes past its marker (36%) too.
-  await at(14, () => send("Demo", "both", codex));
-  await at(15.2, () => set({ "codex.5h": 22, "codex.7d": 14, "codex.5hLeft": 195, "codex.7dLeft": 7500 }, 1.2));
-  await at(16.7, () => send("PreToolUse", "Bash", codex), () => set({ "codex.5h": 61, "codex.5hLeft": 188 }, 2.4, "ramp"));
-  await at(19.7, () => send("Stop", "", codex));
-  // Claude again, driving the screen and then asking something.
-  await at(22, () => send("UserPromptSubmit"), () => send("PreToolUse", "mcp__computer-use__app_click"));
-  await at(25.5, () => send("PreToolUse", "AskUserQuestion"));
-  // ChatGPT stops with an error.
-  await at(28.2, () => send("UserPromptSubmit", "", codex), () => send("PreToolUse", "Edit", codex));
-  await at(30, () => send("Interrupt"), () => send("StopFailure", "", { ...codex, error: "server_error" }));
-  // The context fills up to the alarm, and everything goes back to the beginning.
-  await at(32.8, () => demo("context"), () => set({ "claude.context": 118000 }), () => send("SessionEnd", "", codex));
-  await at(34.2, () => set({ "claude.context": 396100 }, 1.4));
-  await at(37, () => demo("week"), () => set(empty, 1.2));
-  await at(39);
+  // Claude: the use grows behind the time marker, and passes it during the task.
+  await at(0.3, () => set({ "claude.5h": 34, "claude.7d": 21, "claude.5hLeft": 168, "claude.7dLeft": 6100 }, 2.6));
+  await at(3.2, () => send("UserPromptSubmit"));
+  await at(5, () => send("PreToolUse", "Edit"), () => set({ "claude.5h": 68, "claude.5hLeft": 156 }, 4));
+  await at(8.6, () => ask("claude"));
+  await at(10.4, () => demo("press"), () => send("PreToolUse", "mcp__computer-use__app_click"));
+  await at(14.2, () => send("Stop"));
+  // At rest, on the context page: it fills up to the alarm.
+  await at(16.6, () => demo("context"), () => send("SessionEnd"), () => set({ "claude.context": 118000 }));
+  await at(17.8, () => set({ "claude.context": 396100 }, 3));
+  // ChatGPT wipes in, already at work.
+  await at(22.4, () => send("Demo", "both", codex));
+  await at(23.6, () => send("PreToolUse", "Bash", codex), () => set({ "codex.5h": 38, "codex.7d": 15, "codex.5hLeft": 196, "codex.7dLeft": 7500 }, 3));
+  await at(26.8, () => send("Stop", "", codex));
+  // The other layers.
+  await at(29.2, () => layer("monitor"));
+  await at(31.2, () => demo("vpn"));
+  await at(33.4, () => layer("workspace"));
+  await at(37);
 }
 
 let ended = false;

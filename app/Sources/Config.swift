@@ -4,9 +4,9 @@ import AppKit
 
 struct ActionConfig: Decodable {
     let action: String        // launchApp | openURL | refreshQuota | switchProfile
-    let app: String?          // path to the .app, or the app name
-    let url: String?
-    let profile: String?
+    var app: String?          // path to the .app, or the app name
+    var url: String?
+    var profile: String?
 }
 
 struct ItemConfig: Decodable {

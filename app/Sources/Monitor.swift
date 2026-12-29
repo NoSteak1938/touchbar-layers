@@ -8,7 +8,6 @@ import IOKit.ps
 struct MonitorField: Decodable {
     let value: Double?
     let fetchedAt: String?
-    let error: String?
 }
 
 enum MonitorData {
@@ -21,7 +20,7 @@ enum MonitorData {
         var out: [String: MonitorField] = [:]
         for (k, v) in o {
             guard let v = v as? [String: Any] else { continue }
-            out[k] = MonitorField(value: v["value"] as? Double, fetchedAt: v["fetchedAt"] as? String, error: v["error"] as? String)
+            out[k] = MonitorField(value: v["value"] as? Double, fetchedAt: v["fetchedAt"] as? String)
         }
         return out
     }

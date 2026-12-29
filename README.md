@@ -101,6 +101,8 @@ The bar tells you the *kind* of action, not the details. If you're not sure what
 
 ## Voice calls
 
+![Hold the corner to get the call button, tap it to call, then mute or hang up](docs/screens/call.png)
+
 To call Claude, hold the right corner for a second until you see the button with five bars, and tap it. It brings the Claude app to the front and calls from the conversation that's open in the Code tab. The button stays there until you hold it for a second again.
 
 During a call in the Code tab, the bar says **On call**, and the right corner has two buttons: one mutes the microphone, the other, where the call button was, ends the call. They show up for calls you start in the app too, and when the call is over the corner goes back to what it was showing. Muting in Claude shows on the bar too, and it only mutes the call, not your Mac.

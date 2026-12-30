@@ -2,9 +2,7 @@
 
 Your Claude and ChatGPT (Codex) limits on the Touch Bar, plus what they're doing right now and buttons to approve or deny what they ask for.
 
-
-https://github.com/user-attachments/assets/b2705890-d353-42c3-9ad1-196c43e4578f
-
+https://github.com/user-attachments/assets/ed131a71-1179-4f7f-8bd5-e5ad4d296428
 
 ![The bar filling up, Claude working, an approval, ChatGPT taking over, an error and a full context](docs/screens/demo.gif)
 

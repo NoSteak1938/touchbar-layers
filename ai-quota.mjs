@@ -16,7 +16,7 @@ import path from 'node:path';
 import {
   normalizeClaude, claudeStatuslineToUsage, claudeUsageText, claudeSignedOut, normalizeCodex, pollDue,
 } from './lib/quota-core.mjs';
-import { SOURCES, parseSource, marketNeeds, parseSpot, parseFxRate, parseWeather, mergeField } from './lib/monitor-core.mjs';
+import { weatherUrl, weatherPlace, parseWeather, nextWeather } from './lib/monitor-core.mjs';
 
 const CACHE_DIR = path.join(os.homedir(), 'Library/Caches/touchbar-layers');
 const CACHE_FILE = path.join(CACHE_DIR, 'quota.json');
@@ -25,8 +25,7 @@ const CLAUDE_STATUSLINE_FILE = path.join(CACHE_DIR, 'claude-statusline.json');
 const ACTIVITY_FILE = path.join(os.homedir(), 'Library/Application Support/touchbar-layers/activity');
 const CLAUDE_BIN = path.join(os.homedir(), '.local/bin/claude');
 const PROBE_DIR = path.join(os.homedir(), 'Library/Application Support/touchbar-layers/probe');
-const SETTINGS_FILE = new URL('./config/settings.json', import.meta.url);
-const PROFILES_FILE = new URL('./config/profiles.json', import.meta.url);
+const LOCATION_FILE = path.join(os.homedir(), 'Library/Application Support/touchbar-layers/location.json');
 const CODEX_FALLBACKS = [
   '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',
   '/Applications/Codex.app/Contents/Resources/codex',
@@ -161,7 +160,7 @@ async function fetchCodexAppServer(args) {
   });
 }
 
-// ---------- Monitor: rates and weather ----------
+// ---------- Monitor: the weather ----------
 async function getJson(url) {
   try {
     const r = await fetch(url, { headers: { 'User-Agent': 'touchbar-layers/0.1' }, signal: AbortSignal.timeout(15000) });
@@ -169,65 +168,19 @@ async function getJson(url) {
   } catch { return null; }
 }
 
-// The weather and the currencies change slowly: an answer serves for 10 minutes. Kept by address, so another place is asked for at once.
-const kept = new Map();
+// The weather changes slowly: an answer serves for 10 minutes. Another place is asked for at once.
+let kept = null;
 async function getSlowJson(url) {
-  const k = kept.get(url);
-  if (k && Date.now() - k.at < 10 * 60_000) return k.json;
+  if (kept?.url === url && Date.now() - kept.at < 10 * 60_000) return kept.json;
   const json = await getJson(url);
-  if (json) kept.set(url, { at: Date.now(), json });
+  if (json) kept = { url, at: Date.now(), json };
   return json;
 }
 
 async function collectMonitor() {
-  const now = Date.now();
-  let prev = {};
-  try { prev = JSON.parse(await fs.readFile(MONITOR_FILE, 'utf8')); } catch {}
-  let settings = {};
-  // The working copy of the settings is in Application Support (the app reads it too); otherwise use the one in the repository.
-  for (const f of [path.join(os.homedir(), 'Library/Application Support/touchbar-layers/settings.json'), SETTINGS_FILE]) {
-    try { settings = JSON.parse(await fs.readFile(f, 'utf8')); break; } catch {}
-  }
-  // Weather location: detected automatically (location.json from the app, if enabled and fresh) or the city from the settings.
-  let w = settings.weather ?? {};
-  if (settings.location?.auto) {
-    try {
-      const loc = JSON.parse(await fs.readFile(path.join(os.homedir(), 'Library/Application Support/touchbar-layers/location.json'), 'utf8'));
-      if (Number.isFinite(loc.lat) && Number.isFinite(loc.lon) && Date.now() - Date.parse(loc.at) < 7 * 86400_000) {
-        w = { name: null, lat: Math.round(loc.lat * 10) / 10, lon: Math.round(loc.lon * 10) / 10 };
-      }
-    } catch {}
-  }
-  // Rates: only those that have tiles in the user's layout (profiles.json).
-  let profiles = [];
-  for (const f of [path.join(os.homedir(), 'Library/Application Support/touchbar-layers/profiles.json'), PROFILES_FILE]) {
-    try { profiles = JSON.parse(await fs.readFile(f, 'utf8')).profiles ?? []; break; } catch {}
-  }
-  const need = marketNeeds(profiles);
-  const [cryptoJ, fxJ, wJ] = await Promise.all([
-    Promise.all(need.crypto.map((s) => getJson(SOURCES.crypto(s)))),
-    Promise.all(need.fxBases.map((b) => getSlowJson(SOURCES.fxBase(b)))),
-    Number.isFinite(w.lat) && Number.isFinite(w.lon) ? getSlowJson(SOURCES.weather(w.lat, w.lon)) : null,
-  ]);
-  const wx = parseWeather(wJ);
-  const out = { version: 2 };
-  for (const src of need.sources) {
-    const q = parseSource(src);
-    const v = q.kind === 'crypto'
-      ? parseSpot(cryptoJ[need.crypto.indexOf(q.sym)], q.sym)
-      : parseFxRate(fxJ[need.fxBases.indexOf(q.base)], q.base, q.quote);
-    out[src] = mergeField(prev[src], v, now);
-  }
-  Object.assign(out, {
-    tempC: mergeField(prev.tempC, wx?.tempC ?? null, now),
-    weatherCode: mergeField(prev.weatherCode, wx?.code ?? null, now),
-    isDay: mergeField(prev.isDay, wx?.isDay ?? null, now),
-    maxC: mergeField(prev.maxC, wx?.maxC ?? null, now),
-    minC: mergeField(prev.minC, wx?.minC ?? null, now),
-    rain: mergeField(prev.rain, wx?.rain ?? null, now),
-    weatherPlace: w.name ?? null,
-    updatedAt: new Date(now).toISOString(),
-  });
+  const readJson = async (f) => { try { return JSON.parse(await fs.readFile(f, 'utf8')); } catch { return null; } };
+  const [prev, place] = [await readJson(MONITOR_FILE), weatherPlace(await readJson(LOCATION_FILE))];
+  const out = nextWeather(prev, place, place && parseWeather(await getSlowJson(weatherUrl(place.lat, place.lon))), Date.now());
   await fs.mkdir(CACHE_DIR, { recursive: true });
   const tmp = `${MONITOR_FILE}.${process.pid}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(out, null, 2), { mode: 0o600 });
@@ -269,7 +222,7 @@ async function collect(args) {
   await Promise.all(tasks);
   cache.version = 1;
   cache.updatedAt = new Date(now).toISOString();
-  // The rates and the weather have their own file.
+  // The weather has its own file.
   if (args.only !== 'monitor') await writeCache(cache);
   return cache;
 }

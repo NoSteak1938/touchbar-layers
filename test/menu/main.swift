@@ -23,7 +23,7 @@ func picture(_ v: NSView, _ name: String) {
     v.cacheDisplay(in: v.bounds, to: rep)
     try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[1] + "/\(name).png"))
 }
-MenuView.version = "0.3.0"; MenuView.name = "TouchBar Layers"; let m = MenuView()
+MenuView.version = "0.3.0"; MenuView.name = "TouchBar Layers"; MenuView.stage = "beta"; let m = MenuView()
 var quits = 0
 m.onQuit = { quits += 1 }
 func press(_ text: String) { let v = m.items.first { "\($0.name) \($0.value)".contains(text) }; check(v?.accessibilityPerformPress() == true, "press \(text)") }
@@ -69,10 +69,11 @@ bar.layoutSubtreeIfNeeded()
 let gear = { d.mainButton.convert(d.mainButton.bounds, to: bar) }
 let was = gear()
 check(was.minX == MainView.gear && was.width == 56, "gear at \(was)")
-m.slide(to: 0); d.menuOpen = true; bar.cover(with: m); bar.layoutSubtreeIfNeeded()
+m.slide(to: 0); d.menuOpen = true; check(d.mainButton.lit.alphaValue == 1 && d.mainButton.lit.frame.size == was.size, "the gear lights up"); bar.cover(with: m); bar.layoutSubtreeIfNeeded()
 check(gear() == was, "the gear does not move")
 check(bar.hitTest(NSPoint(x: 590, y: 15)) === d, "the gear can be touched"); check(bar.hitTest(NSPoint(x: 520, y: 15))?.isDescendant(of: m) == true, "the menu covers the call button")
 picture(bar, "6-bar")
+d.menuOpen = false; check(d.mainButton.lit.alphaValue == 0, "and goes back")
 bar.left = NSTextField(labelWithString: "new"); check(bar.subviews.count == 3, "the limits are replaced")
 keys.forEach(UserDefaults.standard.removeObject)
 print("ok")

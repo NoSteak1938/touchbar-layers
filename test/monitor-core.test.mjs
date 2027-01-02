@@ -1,48 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSpot, parseFxRate, parseSource, marketNeeds, parseWeather, mergeField } from '../lib/monitor-core.mjs';
-
-test('crypto: parsing', () => {
-  assert.equal(parseSpot({ data: { amount: '47352.8', currency: 'USD', base: 'BTC' } }, 'BTC'), 47352.8);
-  assert.equal(parseSpot({ data: { amount: '1', currency: 'USD', base: 'ETH' } }, 'BTC'), null);
-  assert.equal(parseSpot({ data: { amount: 'x', currency: 'USD' } }), null);
-  assert.equal(parseSpot(null), null);
-});
-
-test('currencies: any pair, only a successful response with the right base', () => {
-  const j = { result: 'success', base_code: 'USD', rates: { RUB: 83.5, THB: 33.85 } };
-  assert.equal(parseFxRate(j, 'USD', 'THB'), 33.85);
-  assert.equal(parseFxRate(j, 'EUR', 'THB'), null);
-  assert.equal(parseFxRate({ result: 'error' }, 'USD', 'RUB'), null);
-});
-
-test('tile sources: new and old names', () => {
-  assert.deepEqual(parseSource('fx:eur/usd'), { kind: 'fx', base: 'EUR', quote: 'USD' });
-  assert.deepEqual(parseSource('usdRub'), { kind: 'fx', base: 'USD', quote: 'RUB' });
-  assert.deepEqual(parseSource('btcUsd'), { kind: 'crypto', sym: 'BTC' });
-  assert.equal(parseSource('tempC'), null);
-  const n = marketNeeds([{ items: [
-    { type: 'value', source: 'crypto:ETH' }, { type: 'value', source: 'fx:EUR/USD' },
-    { type: 'value', source: 'usdThb' }, { type: 'value', source: 'tempC' },
-  ] }]);
-  assert.deepEqual(n.crypto, ['ETH']);
-  assert.deepEqual(n.fxBases.sort(), ['EUR', 'USD']);
-});
+import { weatherPlace, parseWeather, nextWeather } from '../lib/monitor-core.mjs';
 
 test('weather: parsing', () => {
-  assert.deepEqual(parseWeather({ current: { temperature_2m: 33.1, weather_code: 51, is_day: 1 } }), { tempC: 33.1, code: 51, isDay: 1 });
-  assert.equal(parseWeather({ current: {} }), null);
-});
-
-test('a poll error keeps the previous value and does not clear it', () => {
-  const ok = mergeField(null, 5, 0);
-  const bad = mergeField(ok, null, 1000);
-  assert.equal(bad.value, 5);
-  assert.equal(bad.error, 'fetch_failed');
-  assert.equal(mergeField(null, null, 0).value, null);
-});
-
-test('weather: today forecast', () => {
   const daily = { temperature_2m_max: [28.4], temperature_2m_min: [18], precipitation_probability_max: [10] };
-  assert.deepEqual(parseWeather({ current: { temperature_2m: 23, weather_code: 0, is_day: 0 }, daily }), { tempC: 23, code: 0, isDay: 0, maxC: 28.4, minC: 18, rain: 10 });
+  assert.deepEqual(parseWeather({ current: { temperature_2m: 23, weather_code: 0, is_day: 0 }, daily }), { tempC: 23, weatherCode: 0, isDay: 0, maxC: 28.4, minC: 18, rain: 10 });
+  assert.equal(parseWeather({ current: { temperature_2m: 33.1 } }).maxC, null);
+  assert.equal(parseWeather({ current: {} }), null);
+  assert.equal(parseWeather(null), null);
+});
+
+test('the place: none without a file, and never an invented one', () => {
+  assert.deepEqual(weatherPlace({ lat: -23.5475, lon: -46.636, at: '2020-01-01T00:00:00Z', source: 'city' }), { lat: -23.5, lon: -46.6 });
+  for (const loc of [null, {}, { lat: null, lon: 1 }, { lat: '1', lon: 1 }]) assert.equal(weatherPlace(loc), null);
+});
+
+test('weather: a failed request keeps the values, no place or another one clears them', () => {
+  const here = { lat: 1, lon: 2 };
+  const ok = nextWeather(null, here, { tempC: 0, weatherCode: 1, isDay: 1, maxC: 5, minC: -1, rain: 0 }, 0);
+  assert.equal(ok.tempC.value, 0);
+  assert.equal(nextWeather(ok, here, null, 1).maxC.value, 5);
+  assert.equal(nextWeather(ok, { lat: 1, lon: 3 }, null, 1).tempC.value, null);
+  assert.equal(nextWeather(ok, null, null, 1).tempC.value, null);
 });

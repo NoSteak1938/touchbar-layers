@@ -42,9 +42,6 @@ private let texts: [String: (pt: String, es: String)] = [
     "Open": ("Abrir", "Abrir"),
     "rain": ("chuva", "lluvia"),
     "sky": ("céu", "cielo"),
-    "battery": ("bateria", "batería"),
-    "disk": ("disco", "disco"),
-    "Quit (restore the standard Touch Bar)": ("Sair (restaurar a Touch Bar padrão)", "Salir (restaurar la Touch Bar estándar)"),
 ]
 
 var demoLanguage: String?

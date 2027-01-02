@@ -18,7 +18,6 @@ The pictures here use made-up numbers.
 - [Install](#install)
 - [Permissions](#permissions)
 - [Good to know](#good-to-know)
-- [Make it yours](#make-it-yours)
 - [Privacy](#privacy)
 - [Uninstall](#uninstall)
 
@@ -42,8 +41,8 @@ If a number has a `~` in front and the bar turns gray, the data is more than 30 
 | Hold the meter | Fetches fresh numbers now |
 | Tap or swipe the 7d area | Switches between weekly use and context |
 | Tap or swipe the right corner | Next page: time, date, forecast |
-| Hold the right corner for a second | Shows or hides the [call button](#voice-calls) |
-| Hold both ends at once, half a second | Switches the font |
+| Hold the right corner for a second | Shows or hides the [call button](#voice-calls) and the gear |
+| Tap the gear | Opens the [settings](#settings). Tap it again to close them |
 | Tap ✕ | Closes the bar. A small usage bar icon stays in the Control Strip |
 | Tap that icon | Brings the bar back |
 
@@ -63,11 +62,15 @@ Codex doesn't report its context, so for ChatGPT this spot is always weekly use.
 
 ![Temperature and time, date and time, forecast](docs/screens/corner.png)
 
+### Settings
+
+Tap the gear and the limits give way to the settings. Tap one to change it: font, temperature in °C or °F, 24h or 12h, and whether the app starts when you log in. Hold **Quit** for a second to quit.
+
+**About** has the version, the check for updates (it asks GitHub only when you tap it) and links. It slides if it doesn't fit.
+
 ### Font
 
 ![The meter in SF Mono and in SF Sans](docs/screens/fonts.png)
-
-Put one finger on the 5h meter and another on the clock, and hold. The bar fades out and comes back in the other font. It works on the Status and Apps layers too: hold the first tile and the clock.
 
 ## What the words mean
 
@@ -148,10 +151,10 @@ Want to see everything without waiting for it to happen? This plays a tour with 
 
 ```bash
 node scripts/demo.mjs          # everything
-node scripts/demo.mjs video    # the 37-second version, good for filming
+node scripts/demo.mjs video    # the 30-second version, good for filming
 ```
 
-To update, pull and run `./scripts/install.sh` again. Your layout and settings stay as they are. If you use the buttons, run `approvals.mjs on` again too.
+To update, pull and run `./scripts/install.sh` again. Your settings stay as they are. If you use the buttons, run `approvals.mjs on` again too.
 
 Coming from the original? The installer removes its <kbd>Fn</kbd> menu and gives the key back the way you had it.
 
@@ -159,7 +162,7 @@ Coming from the original? The installer removes its <kbd>Fn</kbd> menu and gives
 
 | What | Why | Do you need it? |
 |---|---|---|
-| Location | Local temperature and forecast. macOS asks the first time | No. Say no and you get the city in `settings.json`, which is Cupertino until you change it |
+| Location | Local temperature and forecast. macOS asks the first time | No. Say no and you can choose a city instead, or skip it and see only the time and date |
 | Hooks in Claude Code and Codex | Tells the bar what's going on and carries your ✓ or ✕ | Only for activity and buttons |
 | Accessibility | Starts, mutes and ends voice calls with Claude. Asked for the first time you tap one of those buttons | Only for the call buttons |
 
@@ -179,51 +182,16 @@ macOS may ask for your location again after an update, and you'll need to allow 
 - If you turn on *Reduce motion* in macOS, the light sweep and the wipe between assistants go away.
 - Drawing on the whole Touch Bar takes a private Apple API, the same one MTMR and Pock use. It works on macOS 15, but an update could break it.
 
-## Make it yours
+## The icon in the menu bar
 
-Your files are in `~/Library/Application Support/touchbar-layers/`. After editing, switch to another layer and back, from the menu bar.
-
-**Follow ChatGPT by default.** In `profiles.json`, find the `quota` item and change it to:
-
-```json
-{
-  "type": "quota",
-  "provider": "codex",
-  "onTap": { "action": "launchApp", "app": "/Applications/ChatGPT.app" },
-  "onLongPress": { "action": "refreshQuota" }
-}
-```
-
-**Set the city yourself.** In `settings.json`:
-
-```json
-{
-  "location": { "auto": false },
-  "weather": { "name": "Lisbon", "lat": 38.72, "lon": -9.14 }
-}
-```
-
-### Other layers
-
-To switch, use the **TB** menu at the top of the screen. It shows the layer you're on, like **TB·AI**. The layers come from the original project, with a general style update so they all match: same font, same grays, weather and time in the same corner.
-
-| Layer | What it shows |
-|---|---|
-| AI | Everything described above |
-| Status | Prices and exchange rates, VPN (green when it's on), disk space, battery (when unplugged), weather and time |
-| Apps | Your apps, one tap away, with weather and time |
-| System Controls | Apple's brightness, volume and media keys |
-| Native | The usual buttons of the app you're in |
-
-You can add, remove and reorder tiles in `profiles.json`. The types are `quota`, `miniStatus`, `appIcon`, `value`, `clock`, `vpn`, `disk`, `battery`, `weatherIcon`, `text` and `flexibleSpace`. A `value` tile takes `crypto:ETH` or `fx:EUR/USD` as its `source`. To go back to the default layout, run `./scripts/install.sh --reset-profiles`.
+At the top of the screen there's a small usage bar icon too. It brings the bar back if you closed it, quits the app and, if you didn't allow the location, lets you choose the city for the weather.
 
 ## Privacy
 
 - **Your sign-ins aren't touched.** Claude's numbers come from Claude Code's own `/usage` command, and Codex's from its local app server. Checking them doesn't use up your limit.
 - **Your conversations stay put.** The hooks send the bar the name of the tool, the session's ID, how many tokens are in use and a short fingerprint of the request. Not your prompts, not your code. It all goes through a local socket only your user can open.
 - **Voice calls aren't listened to.** The bar sees that Claude is using the microphone, not what it hears. In Claude's window it looks only for the call, microphone and end buttons. Without the permission, it looks for the call's mark in the recent conversation files on your Mac, and keeps none of the text.
-- **Weather** sends your location to [Open-Meteo](https://open-meteo.com), rounded to about 11 km.
-- **Prices** on the Status layer come from Coinbase and open.er-api.com, and only for the tiles you have.
+- **Weather** sends your location to [Open-Meteo](https://open-meteo.com), rounded to about 11 km. If you choose a city instead, it gets what you type in the search, and first the city of your Mac's time zone, to suggest it.
 
 ## Uninstall
 
@@ -238,8 +206,7 @@ Your original Touch Bar settings come back, and the hooks, the status line and t
 
 ```bash
 node --test test/*.test.mjs
-swiftc app/Sources/Activity.swift test/activity/main.swift -o /tmp/activity-test && /tmp/activity-test
-swiftc $(ls app/Sources/*.swift | grep -v main.swift) test/call/main.swift -o /tmp/call-test && /tmp/call-test
+for t in activity call city menu; do swiftc $(ls app/Sources/*.swift | grep -v main.swift) test/$t/main.swift -o /tmp/$t-test && /tmp/$t-test; done
 ./scripts/build-app.sh
 ```
 

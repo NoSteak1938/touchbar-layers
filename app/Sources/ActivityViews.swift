@@ -397,6 +397,17 @@ enum CallPress { case shown, dial, mic, end, menu }
 final class CallButton: NSImageView {
     private var shown = ""
     var press: () -> Void = {}
+    // The lit gear lies over the plain one, so that only its opacity moves, from wherever it is.
+    private(set) lazy var lit: NSImageView = {
+        let v = NSImageView(image: CallButton.icon("gearshape.fill", .black, size: 14.5, fill: NSColor(white: 0.9, alpha: 1), stroke: nil))
+        v.frame = bounds
+        v.autoresizingMask = [.width, .height]
+        v.wantsLayer = true
+        v.alphaValue = 0
+        v.setAccessibilityElement(false)
+        addSubview(v)
+        return v
+    }()
 
     init() {
         super.init(frame: .zero)
@@ -417,19 +428,29 @@ final class CallButton: NSImageView {
 
     func show(main c: CallState?, menuOpen: Bool) {
         guard let c else { showGear(lit: menuOpen); return }
+        lit.alphaValue = 0
         set(c.locked ? "end gray" : "end", label: "End call",
             c.locked ? CallButton.locked("phone.down.fill") : CallButton.icon("phone.down.fill", .white, fill: .systemRed, stroke: nil))
     }
 
     // Lit while the menu is open.
-    private func showGear(lit: Bool) {
-        set(lit ? "gear lit" : "gear", label: lit ? "Close settings" : "Settings", time: 0.15,
-            lit ? CallButton.icon("gearshape.fill", .black, size: 14.5, fill: NSColor(white: 0.9, alpha: 1), stroke: nil) : CallButton.icon("gearshape.fill", size: 14.5))
+    private func showGear(lit on: Bool) {
+        set("gear", label: "Settings", CallButton.icon("gearshape.fill", size: 14.5))
+        setAccessibilityLabel(on ? "Close settings" : "Settings")
+        let to: CGFloat = on ? 1 : 0
+        guard lit.alphaValue != to else { return }
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = lit.layer?.presentation()?.opacity ?? Float(lit.alphaValue)
+        a.toValue = to
+        a.duration = 0.25
+        a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        lit.alphaValue = to
+        if window != nil { lit.layer?.add(a, forKey: "lit") }
     }
 
-    private func set(_ key: String, label: String, time: TimeInterval = 0.4, _ make: @autoclosure () -> NSImage) {
+    private func set(_ key: String, label: String, _ make: @autoclosure () -> NSImage) {
         guard key != shown else { return }
-        if !shown.isEmpty { dissolve(self, time) }
+        if !shown.isEmpty { dissolve(self) }
         shown = key
         image = make()
         setAccessibilityLabel(L(label))

@@ -148,6 +148,7 @@ final class MenuView: NSView {
     private(set) var update = Update.ask
     private var latest = ""
     static var version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    static var stage = Bundle.main.object(forInfoDictionaryKey: "TBLStage") as? String ?? ""   // apart: macOS and the check for updates want only numbers
     static var name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? ""
 
     init() {
@@ -199,7 +200,7 @@ final class MenuView: NSView {
     }
 
     private func about() -> [MenuItemView] {
-        let version = MenuItemView("", "\(MenuView.name) \(MenuView.version)")
+        let version = MenuItemView("", [MenuView.name, MenuView.version, MenuView.stage].filter { !$0.isEmpty }.joined(separator: " "))
         version.plain = true
         let check = { [weak self] in self?.check() ?? () }
         let u: MenuItemView

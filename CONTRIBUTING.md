@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping! Issues and pull requests are welcome, especially new tile types, other AI providers and testing on other Touch Bar Macs.
+Thanks for helping! Issues and pull requests are welcome, especially other AI providers and testing on other Touch Bar Macs.
 
 ## Before you open a pull request
 

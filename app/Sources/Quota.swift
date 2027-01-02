@@ -334,19 +334,20 @@ extension QuotaView {
 
 // Right corner, a carousel with no indicator: tap or swipe to change.
 //   0: "27°  14:25"   1: "dom. 27 de dez.  14:25", as in the Mac's menu bar.
-//   2: today's forecast.
-// Holding it for 1 s shows a button that calls Claude and the gear of the settings, on the assistants' layer; holding it again hides them.
+//   2: today's forecast. Without a place for the weather there is only the time and the date.
+// Holding it for 1 s shows a button that calls Claude and the gear of the settings; holding it again hides them.
 // During a call the corner has the microphone and the button that hangs up.
 final class MiniStatusView: NSView {
     private static let pages = 3, callPage = 3
     private static let savedCall = "miniStatusCall"
-    private let press: ((CallPress) -> Void)?
+    private let press: (CallPress) -> Void
     private var call: CallState?
     private var rest = 0                  // the page before the call
     private var changed = Date.distantPast
     let micButton = CallButton(), mainButton = CallButton()
     private static let saved = "miniStatusPage"
     private var page = 0
+    private var hasWeather = true
     private let clock = NSTextField(labelWithString: "")
     private let temp = NSTextField(labelWithString: "")
     private let date = NSTextField(labelWithString: "")
@@ -361,12 +362,13 @@ final class MiniStatusView: NSView {
     private let formatter: DateFormatter = { let f = DateFormatter(); f.locale = .autoupdatingCurrent; return f }()
     private let day: DateFormatter = { let f = DateFormatter(); f.locale = .autoupdatingCurrent; f.setLocalizedDateFormatFromTemplate("EEEdMMM"); return f }()
 
-    init(press: ((CallPress) -> Void)?) {
+    init(press: @escaping (CallPress) -> Void) {
         self.press = press
         super.init(frame: .zero)
         page = savedPage
-        micButton.press = { [weak self] in if let self { showPress(self.micButton); press?(self.call == nil ? .dial : .mic) } }
-        mainButton.press = { [weak self] in if let self { showPress(self.mainButton); press?(self.call == nil ? .menu : .end) } }
+        micButton.press = { [weak self] in if let self { showPress(self.micButton); press(self.call == nil ? .dial : .mic) } }
+        // The gear answers by changing color.
+        mainButton.press = { [weak self] in if let self { if self.call == nil { press(.menu) } else { showPress(self.mainButton); press(.end) } } }
         drawButtons()
         for f in [temp, clock, date, range, rain] { f.textColor = tileGray }
         for v in views { v.spacing = 14; v.alignment = .centerY }
@@ -386,13 +388,9 @@ final class MiniStatusView: NSView {
         ])
         let tap = NSClickGestureRecognizer(target: self, action: #selector(tapped(_:)))
         let swipe = NSPanGestureRecognizer(target: self, action: #selector(swiped(_:)))
-        if press != nil {
-            let hold = NSPressGestureRecognizer(target: self, action: #selector(holding(_:)))
-            hold.minimumPressDuration = 1
-            hold.allowedTouchTypes = .direct
-            addGestureRecognizer(hold)
-        }
-        for g in [tap, swipe] as [NSGestureRecognizer] { g.allowedTouchTypes = .direct; addGestureRecognizer(g) }
+        let hold = NSPressGestureRecognizer(target: self, action: #selector(holding(_:)))
+        hold.minimumPressDuration = 1
+        for g in [tap, swipe, hold] as [NSGestureRecognizer] { g.allowedTouchTypes = .direct; addGestureRecognizer(g) }
         restyle()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -412,7 +410,7 @@ final class MiniStatusView: NSView {
 
     private var savedPage: Int {
         let d = UserDefaults.standard
-        return press != nil && d.bool(forKey: MiniStatusView.savedCall) ? MiniStatusView.callPage : d.integer(forKey: MiniStatusView.saved) % MiniStatusView.pages
+        return d.bool(forKey: MiniStatusView.savedCall) ? MiniStatusView.callPage : d.integer(forKey: MiniStatusView.saved) % MiniStatusView.pages
     }
 
     @objc private func holding(_ g: NSPressGestureRecognizer) {
@@ -422,7 +420,7 @@ final class MiniStatusView: NSView {
         UserDefaults.standard.set(page != MiniStatusView.callPage, forKey: MiniStatusView.savedCall)
         show(page: nil)
         log("call button: \(canDial ? "shown" : "hidden")")
-        press?(.shown)
+        press(.shown)
     }
 
     // Forgets the finger that is on the bar, so its release is not a tap and the next hold starts clean. Without this, a release
@@ -448,7 +446,7 @@ final class MiniStatusView: NSView {
 
     // A call brings its buttons, wherever it was started; after it the corner goes back to what it was showing.
     func update(call c: CallState?) {
-        guard press != nil, c != call else { return }
+        guard c != call else { return }
         let was = call
         call = c
         if (was == nil) != (c == nil) {
@@ -473,7 +471,8 @@ final class MiniStatusView: NSView {
 
     private func turn(_ step: Int) {
         guard page != MiniStatusView.callPage else { return }
-        page = (page + step + MiniStatusView.pages) % MiniStatusView.pages
+        let pages = hasWeather ? MiniStatusView.pages : 2
+        page = (page + step + pages) % pages
         UserDefaults.standard.set(page, forKey: MiniStatusView.saved)
         slot.show(views[page])
     }
@@ -517,6 +516,9 @@ final class MiniStatusView: NSView {
 
     func update(_ data: [String: MonitorField]) {
         tick()
+        hasWeather = data["tempC"]?.value != nil
+        temp.isHidden = !hasWeather
+        if !hasWeather, page == 2 { page = 0; slot.show(views[page]) }
         let t = degrees(data["tempC"])
         if temp.stringValue != t { temp.stringValue = t; now.stringValue = t }
         let r = "↑\(degrees(data["maxC"])) ↓\(degrees(data["minC"]))"

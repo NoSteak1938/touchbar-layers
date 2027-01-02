@@ -1,12 +1,12 @@
 name: Feature request
-description: Suggest a new tile, layer or provider
+description: Suggest a feature or another assistant
 labels: [enhancement]
 body:
   - type: textarea
     id: problem
     attributes:
       label: What would you like to see?
-      description: Describe the tile, layer or provider and why it is useful to you.
+      description: Describe it and why it is useful to you.
     validations:
       required: true
   - type: textarea

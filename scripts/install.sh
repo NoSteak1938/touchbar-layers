@@ -1,9 +1,6 @@
 #!/bin/bash
 # Installs TouchBar Layers. Safe to run again: it updates the files and keeps your settings.
 #
-#   ./scripts/install.sh                    install or update (leaves your own layout, profiles.json, alone)
-#   ./scripts/install.sh --reset-profiles   also go back to the default layout from config/
-#
 # What gets installed (all of it only in the user's home folder):
 #   ~/Library/Application Support/touchbar-layers/   app, working copy of the collector, settings, backup of the Touch Bar settings
 #   ~/Library/LaunchAgents/com.touchbarlayers.*.plist   start at login: app, collector, Claude check
@@ -57,13 +54,10 @@ fi
 
 # 3. Working copy of the collector and scripts (the project folder can be moved after installation).
 say "copying files"
-rm -rf "$RUNTIME.new" && mkdir -p "$RUNTIME.new/config"
+rm -rf "$RUNTIME.new" && mkdir -p "$RUNTIME.new"
 cp -R "$ROOT/ai-quota.mjs" "$ROOT/lib" "$RUNTIME.new/"
-cp "$ROOT/config/settings.json" "$ROOT/config/profiles.json" "$RUNTIME.new/config/"
-cp "$ROOT/scripts/claude-statusline.mjs" "$ROOT/scripts/tbl-switch.sh" "$SUPPORT/bin/"
-[ -f "$SUPPORT/settings.json" ] || cp "$ROOT/config/settings.json" "$SUPPORT/settings.json"
-# The user's own layout is replaced only with --reset-profiles.
-if [ ! -f "$SUPPORT/profiles.json" ] || [ "${1:-}" = "--reset-profiles" ]; then cp "$ROOT/config/profiles.json" "$SUPPORT/profiles.json"; fi
+cp "$ROOT/scripts/claude-statusline.mjs" "$SUPPORT/bin/"
+rm -f "$SUPPORT/bin/tbl-switch.sh"   # older versions had other layers to switch to
 
 # 4. Stop the old agents, replace the files, start again.
 #    If something breaks later, the agents still come back up (trap), so the Touch Bar is not left without the app.

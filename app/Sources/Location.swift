@@ -1,5 +1,5 @@
 // The place for the weather: found by macOS Location Services, or the city chosen in the window (City.swift).
-// Coordinates are rounded to 0.1° (~11 km) and written only locally: ~/Library/Application Support/touchbar-layers/location.json.
+// Coordinates are rounded to 0.1° (~11 km) and written only locally: ~/Library/Application Support/touch-bar-ai-sidekick/location.json.
 
 import AppKit
 import CoreLocation

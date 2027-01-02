@@ -19,19 +19,19 @@ jobs:
         run: node --test test/*.test.mjs
       - name: Build the app
         # Universal: one download runs on both Apple Silicon and Intel Macs.
-        run: TBL_ARCH=universal ./scripts/build-app.sh
+        run: SIDEKICK_ARCH=universal ./scripts/build-app.sh
       - name: Package
         run: |
           OUT="$RUNNER_TEMP/pkg"
           mkdir -p "$OUT"
-          git archive --format=tar --prefix=touchbar-layers/ HEAD | tar -x -C "$OUT"
-          mkdir -p "$OUT/touchbar-layers/prebuilt"
-          ditto build/TouchBarLayers.app "$OUT/touchbar-layers/prebuilt/TouchBarLayers.app"
-          ditto -c -k --keepParent "$OUT/touchbar-layers" touchbar-layers.zip
-          shasum -a 256 touchbar-layers.zip | tee touchbar-layers.zip.sha256
+          git archive --format=tar --prefix=touch-bar-ai-sidekick/ HEAD | tar -x -C "$OUT"
+          mkdir -p "$OUT/touch-bar-ai-sidekick/prebuilt"
+          ditto build/TouchBarAISidekick.app "$OUT/touch-bar-ai-sidekick/prebuilt/TouchBarAISidekick.app"
+          ditto -c -k --keepParent "$OUT/touch-bar-ai-sidekick" touch-bar-ai-sidekick.zip
+          shasum -a 256 touch-bar-ai-sidekick.zip | tee touch-bar-ai-sidekick.zip.sha256
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" touchbar-layers.zip touchbar-layers.zip.sha256 \
+          gh release create "$GITHUB_REF_NAME" touch-bar-ai-sidekick.zip touch-bar-ai-sidekick.zip.sha256 \
             --title "Touch Bar AI Sidekick $GITHUB_REF_NAME" --notes-file docs/RELEASE_NOTES.md

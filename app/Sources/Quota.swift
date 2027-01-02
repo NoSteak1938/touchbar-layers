@@ -1,4 +1,4 @@
-// Limits indicator: reads the Node collector's cache (~/Library/Caches/touchbar-layers/quota.json).
+// Limits indicator: reads the Node collector's cache (~/Library/Caches/touch-bar-ai-sidekick/quota.json).
 // Same rules as in lib/quota-core.mjs: ~ and gray for stale data, N/A if there is no data. Never show 100% in place of missing data.
 
 import AppKit

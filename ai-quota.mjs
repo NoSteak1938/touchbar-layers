@@ -18,14 +18,14 @@ import {
 } from './lib/quota-core.mjs';
 import { weatherUrl, weatherPlace, parseWeather, nextWeather } from './lib/monitor-core.mjs';
 
-const CACHE_DIR = path.join(os.homedir(), 'Library/Caches/touchbar-layers');
+const CACHE_DIR = path.join(os.homedir(), 'Library/Caches/touch-bar-ai-sidekick');
 const CACHE_FILE = path.join(CACHE_DIR, 'quota.json');
 const MONITOR_FILE = path.join(CACHE_DIR, 'monitor.json');
 const CLAUDE_STATUSLINE_FILE = path.join(CACHE_DIR, 'claude-statusline.json');
-const ACTIVITY_FILE = path.join(os.homedir(), 'Library/Application Support/touchbar-layers/activity');
+const ACTIVITY_FILE = path.join(os.homedir(), 'Library/Application Support/touch-bar-ai-sidekick/activity');
 const CLAUDE_BIN = path.join(os.homedir(), '.local/bin/claude');
-const PROBE_DIR = path.join(os.homedir(), 'Library/Application Support/touchbar-layers/probe');
-const LOCATION_FILE = path.join(os.homedir(), 'Library/Application Support/touchbar-layers/location.json');
+const PROBE_DIR = path.join(os.homedir(), 'Library/Application Support/touch-bar-ai-sidekick/probe');
+const LOCATION_FILE = path.join(os.homedir(), 'Library/Application Support/touch-bar-ai-sidekick/location.json');
 const CODEX_FALLBACKS = [
   '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',
   '/Applications/Codex.app/Contents/Resources/codex',
@@ -46,7 +46,7 @@ function parseArgs(argv) {
     else if (k === '--only') a.only = next();
     else if (k === '--help' || k === '-h') a.help = true;
   }
-  a.codexBin ??= process.env.TBL_CODEX_BIN;
+  a.codexBin ??= process.env.SIDEKICK_CODEX_BIN;
   return a;
 }
 
@@ -156,14 +156,14 @@ async function fetchCodexAppServer(args) {
         }
       }
     });
-    send({ method: 'initialize', id: 1, params: { clientInfo: { name: 'touchbar-layers', title: 'Touch Bar AI Sidekick', version: '0.1.0' } } });
+    send({ method: 'initialize', id: 1, params: { clientInfo: { name: 'touch-bar-ai-sidekick', title: 'Touch Bar AI Sidekick', version: '0.1.0' } } });
   });
 }
 
 // ---------- Monitor: the weather ----------
 async function getJson(url) {
   try {
-    const r = await fetch(url, { headers: { 'User-Agent': 'touchbar-layers/0.1' }, signal: AbortSignal.timeout(15000) });
+    const r = await fetch(url, { headers: { 'User-Agent': 'touch-bar-ai-sidekick/0.1' }, signal: AbortSignal.timeout(15000) });
     return r.ok ? await r.json() : null;
   } catch { return null; }
 }

@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
-const sock = join(homedir(), "Library/Application Support/touchbar-layers/approve.sock");
+const sock = join(homedir(), `Library/Application Support/${process.env.SIDEKICK_FOLDER ?? "touch-bar-ai-sidekick"}/approve.sock`);
 const open = (msg) => new Promise((ok, fail) => {
   const c = net.connect(sock, () => { c.write(JSON.stringify(msg)); ok(c); });
   c.on("error", fail);

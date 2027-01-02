@@ -69,7 +69,7 @@ async function main() {
   if (ask && ["AskUserQuestion", "ExitPlanMode"].includes(e.tool_name)) process.exit(0);
 
   const done = () => process.exit(0);
-  const c = net.connect(join(homedir(), "Library/Application Support/touchbar-layers/approve.sock"));
+  const c = net.connect(join(homedir(), "Library/Application Support/touch-bar-ai-sidekick/approve.sock"));
   c.on("error", done);
   c.on("connect", () => {
     c.write(JSON.stringify({

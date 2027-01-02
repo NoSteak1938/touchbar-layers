@@ -1,12 +1,12 @@
 #!/bin/bash
 # Older versions took over the Fn key: a menu of layers made of quick actions. This gives the key back.
-# Used by install.sh and uninstall.sh. Runs once: the list of our buttons is the sign that there is something to undo.
+# Used by install.sh. Runs once: the list of our buttons is the sign that there is something to undo.
 #
 #   ./scripts/remove-fn-menu.sh [--dry-run]
 set -uo pipefail
 
 DRY=0; [ "${1:-}" = "--dry-run" ] && DRY=1
-SUPPORT="$HOME/Library/Application Support/touchbar-layers"
+SUPPORT="$HOME/Library/Application Support/touchbar-layers"   # the folder of the versions that did it
 [ -f "$SUPPORT/quick-actions.json" ] || exit 0
 do_() { if [ $DRY = 1 ]; then printf '  [dry run] %s\n' "$*"; else eval "$@"; fi; }
 say() { printf '• %s\n' "$*"; }

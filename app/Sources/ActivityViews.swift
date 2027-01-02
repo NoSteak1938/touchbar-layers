@@ -116,6 +116,23 @@ final class FadeSlot: NSView {
     }
 }
 
+// The usage bar in short: used, left and the time marker.
+let trayIcon = NSImage(size: NSSize(width: 32, height: 14), flipped: false) { r in
+    let track = NSRect(x: 0, y: r.midY - 1.5, width: r.width, height: 3)
+    NSGraphicsContext.saveGraphicsState()
+    NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).addClip()
+    NSColor(white: 1, alpha: 0.38).setFill()
+    track.fill()
+    NSColor.white.setFill()
+    NSRect(x: 0, y: track.minY, width: r.width * 0.45, height: 3).fill()
+    NSGraphicsContext.restoreGraphicsState()
+    let tick = NSRect(x: r.width * 0.68 - 1, y: 0, width: 2, height: r.height)
+    tick.insetBy(dx: -1.5, dy: 0).fill(using: .clear)
+    NSColor.white.setFill()
+    NSBezierPath(roundedRect: tick, xRadius: 1, yRadius: 1).fill()
+    return true
+}
+
 // "Back", in the menu and in the meter: as tall as the digits beside it and with the weight of the icons, not the small one of the font.
 let backArrow = NSImage(size: NSSize(width: 6, height: 10), flipped: false) { r in
     let p = NSBezierPath()

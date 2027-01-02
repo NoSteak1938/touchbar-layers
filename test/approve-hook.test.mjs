@@ -30,7 +30,7 @@ test('context limit: 400K on 1M models unless the user set another', () => {
 test('on then off leaves the other hooks as they were', () => {
   const dir = mkdtempSync(join(tmpdir(), 'tbl-'));
   const before = { model: 'x', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'mine' }] }] } };
-  const env = { ...process.env, HOME: dir, TBL_SETTINGS: join(dir, 's.json'), TBL_CODEX_HOOKS: join(dir, 'h.json') };
+  const env = { ...process.env, HOME: dir, SIDEKICK_SETTINGS: join(dir, 's.json'), SIDEKICK_CODEX_HOOKS: join(dir, 'h.json') };
   for (const f of ['s.json', 'h.json']) writeFileSync(join(dir, f), JSON.stringify(before));
   const run = (mode) => execFileSync(process.execPath, ['scripts/approvals.mjs', mode], { env });
   const read = (f) => JSON.parse(readFileSync(join(dir, f), 'utf8'));

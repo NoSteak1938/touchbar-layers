@@ -9,18 +9,16 @@
 set -uo pipefail
 
 DRY=0; [ "${1:-}" = "--dry-run" ] && DRY=1
-SUPPORT="$HOME/Library/Application Support/touchbar-layers"
+SUPPORT="$HOME/Library/Application Support/touch-bar-ai-sidekick"
 UIDN="$(id -u)"
 do_() { if [ $DRY = 1 ]; then printf '  [dry run] %s\n' "$*"; else eval "$@"; fi; }
 say() { printf '• %s\n' "$*"; }
 
 say "stopping the background processes"
-for a in app claude-probe quota; do
-  do_ "launchctl bootout gui/$UIDN/com.touchbarlayers.$a 2>/dev/null || true"
-  do_ "rm -f '$HOME/Library/LaunchAgents/com.touchbarlayers.$a.plist'"
+for a in app quota; do
+  do_ "launchctl bootout gui/$UIDN/com.touchbaraisidekick.$a 2>/dev/null || true"
+  do_ "rm -f '$HOME/Library/LaunchAgents/com.touchbaraisidekick.$a.plist'"
 done
-
-"$(dirname "$0")/remove-fn-menu.sh" "$@"
 
 say "restoring the original Touch Bar mode"
 BK="$SUPPORT/backup/touchbar.agent.plist"
@@ -45,10 +43,10 @@ PY
 do_ "killall ControlStrip 2>/dev/null || true"
 
 say "Claude Code status line and the claude command"
-do_ "/usr/bin/python3 -I -c \"import json,os;p=os.path.expanduser('~/.claude/settings.json');d=json.load(open(p)) if os.path.exists(p) else {};c=(d.get('statusLine') or {}).get('command','');(d.pop('statusLine',None),json.dump(d,open(p,'w'),indent=2)) if 'touchbar-layers' in c else None\""
+do_ "/usr/bin/python3 -I -c \"import json,os;p=os.path.expanduser('~/.claude/settings.json');d=json.load(open(p)) if os.path.exists(p) else {};c=(d.get('statusLine') or {}).get('command','');(d.pop('statusLine',None),json.dump(d,open(p,'w'),indent=2)) if 'touch-bar-ai-sidekick' in c else None\""
 CL="$HOME/.local/bin/claude"
 # The Russian text is a legacy marker: the claude command from older installs contains it.
-grep -q "touchbar-layers\|Claude Code, который уже лежит" "$CL" 2>/dev/null && do_ "rm -f '$CL'"
+grep -q "touch-bar-ai-sidekick\|Claude Code, который уже лежит" "$CL" 2>/dev/null && do_ "rm -f '$CL'"
 
 say "Claude Code and Codex hooks (activity and approval buttons)"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -61,7 +59,7 @@ else
 fi
 
 say "removing the app, settings, cache and logs"
-do_ "rm -rf '$SUPPORT' '$HOME/Library/Caches/touchbar-layers'"
-do_ "rm -f '$HOME'/Library/Logs/touchbar-layers-*.log"
+do_ "rm -rf '$SUPPORT' '$HOME/Library/Caches/touch-bar-ai-sidekick'"
+do_ "rm -f '$HOME'/Library/Logs/touch-bar-ai-sidekick-*.log"
 
 [ $DRY = 1 ] && say "this was a dry run, nothing was changed" || say "done: Touch Bar AI Sidekick is removed, the Touch Bar works as before"

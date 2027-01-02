@@ -14,7 +14,7 @@ private func rgb(_ hex: Int) -> NSColor {
 enum Provider {
     static let all = ["claude", "codex"]
     // scripts/prototype.sh chatgpt: a made-up ChatGPT, for who does not have it.
-    static let simulated = ProcessInfo.processInfo.environment["TBL_FAKE_CHATGPT"] != nil
+    static let simulated = ProcessInfo.processInfo.environment["SIDEKICK_FAKE_CHATGPT"] != nil
 
     // Whose meter to show; nil for the two side by side, which is how they rest when both have limits (`pair`).
     // A tap (`byHand`) is kept during a task, but a request and a call need their own buttons.
@@ -27,7 +27,7 @@ enum Provider {
 
     static func appIds(_ p: String) -> [String] {
         if p == "codex" { return ["com.openai.codex", "com.openai.chat"] }
-        return [ProcessInfo.processInfo.environment["TBL_CLAUDE_ID"] ?? "com.anthropic.claudefordesktop"]
+        return [ProcessInfo.processInfo.environment["SIDEKICK_CLAUDE_ID"] ?? "com.anthropic.claudefordesktop"]
     }
     static func name(_ p: String) -> String { p == "codex" ? "ChatGPT" : "Claude" }
     static func download(_ p: String) -> URL { URL(string: p == "codex" ? "https://chatgpt.com/download" : "https://claude.ai/download")! }

@@ -1,5 +1,5 @@
 #!/bin/bash
-# touchbar-layers: runs the Claude Code that is already inside the Claude app (nothing is installed separately).
+# touch-bar-ai-sidekick: runs the Claude Code that is already inside the Claude app (nothing is installed separately).
 # Uses the newest version from the app's folder.
 base="$HOME/Library/Application Support/Claude/claude-code"
 bin=$(ls -d "$base"/*/*/claude.app/Contents/MacOS/claude 2>/dev/null | sort -V | tail -1)

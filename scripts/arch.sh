@@ -8,6 +8,6 @@ host_arch() {
 
 # True when the app bundle at $1 contains code for this Mac's chip.
 app_runs_here() {
-  local bin="$1/Contents/MacOS/TouchBarLayers"
+  local bin="$1/Contents/MacOS/TouchBarAISidekick"
   [ -f "$bin" ] && lipo -archs "$bin" 2>/dev/null | tr ' ' '\n' | grep -qx "$(host_arch)"
 }

@@ -3,7 +3,7 @@
 import AppKit
 
 final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDelegate {
-    static let trayId = "com.touchbarlayers.tray"
+    static let trayId = "com.touchbaraisidekick.tray"
     let approvals = Approvals()
     let calls = Calls()
     // During the demo only its own made-up call shows.
@@ -166,7 +166,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDele
             return (p, QuotaProvider(windows: windows, fetchedAt: at(0), error: nil))
         }))
     }
-    let placement = Int(ProcessInfo.processInfo.environment["TBL_PLACEMENT"] ?? "") ?? 0
+    let placement = Int(ProcessInfo.processInfo.environment["SIDEKICK_PLACEMENT"] ?? "") ?? 0
 
     var bar: NSTouchBar?
     var trayItem: NSCustomTouchBarItem?
@@ -186,7 +186,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDele
     private var main: MainView?
     private var turning = false   // the menu is coming in or going away
     // Started by scripts/prototype.sh in place of the installed app, which comes back after it.
-    private let prototype = ProcessInfo.processInfo.environment["TBL_PROTOTYPE"] != nil
+    private let prototype = ProcessInfo.processInfo.environment["SIDEKICK_PROTOTYPE"] != nil
     private var marked = Date.distantPast
     private var cacheChanged = false
 
@@ -415,7 +415,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDele
     private static func setAutostart(_ on: Bool) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        p.arguments = [on ? "enable" : "disable", "gui/\(getuid())/com.touchbarlayers.app"]
+        p.arguments = [on ? "enable" : "disable", "gui/\(getuid())/com.touchbaraisidekick.app"]
         do { try p.run() } catch { log("autostart: \(error.localizedDescription)") }
     }
 
@@ -575,26 +575,9 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDele
 
     // MARK: Control Strip icon and menu bar menu
 
-    // The usage bar in short: used, left and the time marker.
-    static let trayIcon = NSImage(size: NSSize(width: 32, height: 14), flipped: false) { r in
-        let track = NSRect(x: 0, y: r.midY - 1.5, width: r.width, height: 3)
-        NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).addClip()
-        NSColor(white: 1, alpha: 0.38).setFill()
-        track.fill()
-        NSColor.white.setFill()
-        NSRect(x: 0, y: track.minY, width: r.width * 0.45, height: 3).fill()
-        NSGraphicsContext.restoreGraphicsState()
-        let tick = NSRect(x: r.width * 0.68 - 1, y: 0, width: 2, height: r.height)
-        tick.insetBy(dx: -1.5, dy: 0).fill(using: .clear)
-        NSColor.white.setFill()
-        NSBezierPath(roundedRect: tick, xRadius: 1, yRadius: 1).fill()
-        return true
-    }
-
     func setupTray() {
         let item = NSCustomTouchBarItem(identifier: NSTouchBarItem.Identifier(App.trayId))
-        let button = NSButton(image: Self.trayIcon, target: self, action: #selector(reapply))
+        let button = NSButton(image: trayIcon, target: self, action: #selector(reapply))
         button.setAccessibilityLabel("Touch Bar AI Sidekick")
         item.view = button
         trayItem = item
@@ -603,7 +586,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDele
 
     func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let icon = Self.trayIcon.copy() as! NSImage
+        let icon = trayIcon.copy() as! NSImage
         icon.isTemplate = true
         icon.accessibilityDescription = "Touch Bar AI Sidekick"
         item.button?.image = icon

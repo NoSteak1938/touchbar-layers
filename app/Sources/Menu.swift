@@ -137,7 +137,7 @@ final class MainView: NSView {
 
 final class MenuView: NSView {
     static let width = MainView.gear - 8
-    private static let page = "https://github.com/NoSteak1938/touchbar-layers"
+    private static let page = "https://github.com/NoSteak1938/touch-bar-ai-sidekick"
     enum Update: CaseIterable { case ask, checking, latest, new, offline }
 
     var onQuit: () -> Void = {}, onAutostart: (Bool) -> Void = { _ in }
@@ -149,7 +149,7 @@ final class MenuView: NSView {
     private(set) var update = Update.ask
     private var latest = ""
     static var version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-    static var stage = Bundle.main.object(forInfoDictionaryKey: "TBLStage") as? String ?? ""   // apart: macOS and the check for updates want only numbers
+    static var stage = Bundle.main.object(forInfoDictionaryKey: "SidekickStage") as? String ?? ""   // apart: macOS and the check for updates want only numbers
     static var name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? ""
 
     init() {
@@ -229,7 +229,7 @@ final class MenuView: NSView {
     // Asks GitHub for the last version published, only on a tap.
     private func check() {
         show(update: .checking)
-        var ask = URLRequest(url: URL(string: "https://api.github.com/repos/NoSteak1938/touchbar-layers/releases/latest")!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        var ask = URLRequest(url: URL(string: "https://api.github.com/repos/NoSteak1938/touch-bar-ai-sidekick/releases/latest")!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         ask.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         URLSession.shared.dataTask(with: ask) { [weak self] data, answer, _ in
             let (u, tag) = MenuView.read(status: (answer as? HTTPURLResponse)?.statusCode, data, current: MenuView.version)

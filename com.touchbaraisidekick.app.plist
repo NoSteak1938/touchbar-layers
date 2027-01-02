@@ -3,13 +3,13 @@
 <!-- Template for starting the app at login: scripts/install.sh fills in the paths. -->
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>com.touchbarlayers.app</string>
+  <key>Label</key><string>com.touchbaraisidekick.app</string>
   <key>ProgramArguments</key>
-  <array><string>__APP__/Contents/MacOS/TouchBarLayers</string></array>
+  <array><string>__APP__/Contents/MacOS/TouchBarAISidekick</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>LimitLoadToSessionType</key><string>Aqua</string>
   <key>ProcessType</key><string>Interactive</string>
-  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/touchbar-layers-app.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/touch-bar-ai-sidekick-app.log</string>
 </dict>
 </plist>

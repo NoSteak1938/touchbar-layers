@@ -28,7 +28,7 @@ final class Calls {
     private var deadline = Date.distantPast   // a call that does not start by then is given up
     private var presses = 0   // what was seen before the last press no longer counts
     // Everything below is used only on this queue: another app answers, and it can be slow.
-    private let queue = DispatchQueue(label: "com.touchbarlayers.call", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.touchbaraisidekick.call", qos: .userInitiated)
     private var claude: [AudioObjectID] = []   // its processes, as Core Audio knows them
     private var since: Date?   // the microphone is on
     private var marked = false

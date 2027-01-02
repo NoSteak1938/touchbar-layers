@@ -1,4 +1,4 @@
-// The weather, written by the Node collector to ~/Library/Caches/touchbar-layers/monitor.json.
+// The weather, written by the Node collector to ~/Library/Caches/touch-bar-ai-sidekick/monitor.json.
 
 import Foundation
 

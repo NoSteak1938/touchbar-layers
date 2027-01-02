@@ -2,6 +2,8 @@
 
 Your Claude and ChatGPT (Codex) limits side by side on the Touch Bar, plus what they're doing right now and buttons to approve or deny what they ask for.
 
+https://github.com/user-attachments/assets/068c8d49-8793-457f-9816-47e0495add0f
+
 ![Claude and ChatGPT side by side, each with its 5h limit, and the temperature and the time at the right](docs/screens/both.png)
 
 - **See both limits at once**, and if you're going too fast.
@@ -12,7 +14,7 @@ Your Claude and ChatGPT (Codex) limits side by side on the Touch Bar, plus what 
 
 This project started from [Genesius001's touchbar-layers](https://github.com/Genesius001/touchbar-layers), which figured out how to read the limits and draw on the Touch Bar. I gave the whole app a new look and a new name, and it's now only about the assistants. If you'd rather see percent *left*, in color, or have other layers on the bar, go with the original.
 
-The pictures here use made-up numbers.
+The video and the pictures here use made-up numbers.
 
 - [What you need](#what-you-need)
 - [Install](#install)
@@ -250,5 +252,7 @@ The app is in `app/Sources`, the part that fetches the numbers is `ai-quota.mjs`
 ## Credits
 
 Thanks to [Genesius001](https://github.com/Genesius001) and everyone who contributed to the [original](https://github.com/Genesius001/touchbar-layers). [MIT license](LICENSE), same as theirs.
+
+The MacBook in the video is based on [Macbook Pro 13 inch 2020](https://sketchfab.com/3d-models/macbook-pro-13-inch-2020-efab224280fd4c3993c808107f7c0b38) by [timblewee](https://sketchfab.com/timblewee), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The lighting, the animation and the bar's picture were added.
 
 Not affiliated with Apple, Anthropic or OpenAI. Claude, ChatGPT, Codex and Touch Bar belong to their owners.

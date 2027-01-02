@@ -38,8 +38,8 @@ final class MenuItemView: NSView {
         (self.name, self.value, self.note, self.room, self.dimmed, self.press) = (name, value, note, room, dimmed, press)
     }
 
-    private func size(_ s: String) -> CGFloat { s.isEmpty ? 0 : (s as NSString).size(withAttributes: [.font: tileFont]).width }
-    private var textWidth: CGFloat { (name.isEmpty ? 0 : size(name) + 6) + size(value) + (note.isEmpty ? 0 : size(note) + 6) }
+    private func size(_ s: String) -> CGFloat { s.isEmpty ? 0 : s == "‹" ? backArrow.size.width : (s as NSString).size(withAttributes: [.font: tileFont]).width }
+    private var textWidth: CGFloat { (name.isEmpty ? 0 : size(name) + (name == "‹" ? 7 : 6)) + size(value) + (note.isEmpty ? 0 : size(note) + 6) }
     var width: CGFloat { max(textWidth, size(room)) }
 
     func attach() {
@@ -101,6 +101,7 @@ final class MenuItemView: NSView {
         var x = start
         let put = { (s: String, c: NSColor) in
             guard !s.isEmpty else { return }
+            if s == "‹" { backArrow.draw(at: NSPoint(x: x, y: self.bounds.midY - backArrow.size.height / 2), from: .zero, operation: .sourceOver, fraction: 1); x += self.size(s) + 7; return }
             (s as NSString).draw(at: NSPoint(x: x, y: self.bounds.midY - font.capHeight / 2 + font.descender), withAttributes: [.font: font, .foregroundColor: red ? .systemRed : c])
             x += self.size(s) + 6
         }

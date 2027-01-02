@@ -292,6 +292,37 @@ final class QuotaView: NSStackView {
     }
 }
 
+// Both assistants at rest, side by side: the first limit of each (5h). A tap on one shows its whole meter.
+final class PairView: NSStackView {
+    private let windows = Provider.all.map { _ in WindowView() }
+    let halves: [TapView]
+
+    init(choose: @escaping (String) -> Void) {
+        halves = zip(Provider.all, windows).map { p, w in
+            let row = NSStackView(views: [ProviderIcon(p), w])
+            row.spacing = 8
+            return TapView(content: row, onTap: { choose(p) }, onLong: refreshQuota)
+        }
+        super.init(frame: .zero)
+        orientation = .horizontal
+        alignment = .centerY
+        spacing = 10   // and 4 inside each half
+        for v in [halves[0], DividerView(accent: Provider.accent("claude")), halves[1]] { addArrangedSubview(v) }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    static func ready(_ cache: QuotaCache?) -> Bool {
+        Provider.all.allSatisfy { p in cache?.providers?[p].map { $0.error != "not_signed_in" && $0.windows?.isEmpty == false } ?? false }
+    }
+
+    func update(_ cache: QuotaCache?, now: Date = Date()) {
+        for (p, v) in zip(Provider.all, windows) {
+            guard let data = cache?.providers?[p], let w = data.windows?.first else { continue }
+            v.update(w, stale: QuotaLogic.isStale(data, now: now), now: now)
+        }
+    }
+}
+
 // The last place of the meter is a carousel of two pages, changed with a tap or a swipe while the assistant rests.
 extension QuotaView {
     enum Page: String { case week, context }

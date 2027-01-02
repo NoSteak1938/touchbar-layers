@@ -2,42 +2,6 @@
 
 import AppKit
 
-// Item wrapper: short and long press.
-final class TapView: NSView {
-    private let onTap: (() -> Void)?
-    private let onLong: (() -> Void)?
-    var takesTap: (NSGestureRecognizer) -> Bool = { _ in false }   // the content's own use for a tap
-
-    init(content: NSView, onTap: (() -> Void)? = nil, onLong: (() -> Void)? = nil) {
-        self.onTap = onTap
-        self.onLong = onLong
-        super.init(frame: .zero)
-        content.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(content)
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            content.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(equalToConstant: 30),
-        ])
-        if onTap != nil {
-            let g = NSClickGestureRecognizer(target: self, action: #selector(tap(_:)))
-            g.allowedTouchTypes = .direct
-            addGestureRecognizer(g)
-        }
-        if onLong != nil {
-            let g = NSPressGestureRecognizer(target: self, action: #selector(long(_:)))
-            g.allowedTouchTypes = .direct
-            g.minimumPressDuration = 0.6
-            addGestureRecognizer(g)
-        }
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    @objc func tap(_ g: NSGestureRecognizer) { if !takesTap(g) { onTap?() } }
-    @objc func long(_ g: NSPressGestureRecognizer) { if g.state == .began { onLong?() } }
-}
-
 final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDelegate {
     static let trayId = "com.touchbarlayers.tray"
     let approvals = Approvals()
@@ -55,17 +19,27 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDele
     private var shownSlot = ""
     private var shownProvider = ""
     // shortcut: with both assistants working, the one with the latest event is shown; upgrade when the bar can hold two.
-    var provider: String {
-        if let p = approvals.provider { return p }
-        if call != nil { return "claude" }
-        let busy = Provider.all.filter { activities[$0]!.state() != .idle }
-        if let p = busy.max(by: { activities[$0]!.lastEvent < activities[$1]!.lastEvent }) { return p }
-        if !Provider.isOpen(usual), let p = Provider.all.first(where: { meterReady($0) }) { return p }
-        return usual
+    private var busy: String? { Provider.all.filter { activities[$0]!.state() != .idle }.max { activities[$0]!.lastEvent < activities[$1]!.lastEvent } }
+    private var shown: String? {
+        Provider.shown(asking: approvals.provider, call: call != nil, busy: busy, byHand: byHand, pair: pairReady, chosen: chosen,
+                       resting: Provider.isOpen(usual) ? usual : Provider.all.first { meterReady($0) } ?? usual)
+    }
+    var provider: String { shown ?? usual }
+    // The last choice at rest: one assistant, or nil for the two side by side.
+    private var chosen: String? {
+        get { UserDefaults.standard.string(forKey: "shownAssistant") }
+        set { UserDefaults.standard.set(newValue, forKey: "shownAssistant") }
+    }
+    private var byHand = false   // tapped during a task: it is kept until the task is over
+    private var pairReady: Bool { demo == nil && Provider.all.allSatisfy { Provider.isOpen($0) } && PairView.ready(quotaCache()) }
+    private func choose(_ p: String?) {
+        log("shown: \(p ?? "both")")
+        // After the touch is over: the tap takes this view off the bar.
+        DispatchQueue.main.async { self.chosen = p; self.byHand = true; self.renderActivity() }
     }
     // An open app is enough for the usual assistant; the other one also needs limits to show.
     private func meterReady(_ p: String) -> Bool {
-        Provider.isOpen(p) && (p == usual || QuotaLogic.load()?.providers?[p]?.windows?.isEmpty == false)
+        Provider.isOpen(p) && (p == usual || quotaCache()?.providers?[p]?.windows?.isEmpty == false)
     }
     var assistantOpen: Bool { demo.map { !$0.closed } ?? Provider.all.contains { meterReady($0) } }
     // The icon tells the assistants apart, so it shows only while both are in use.
@@ -175,7 +149,14 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDele
     }
 
     private func quotaCache() -> QuotaCache? {
-        guard let demo else { return QuotaLogic.load() }
+        guard let demo else {
+            guard Provider.simulated else { return QuotaLogic.load() }
+            let at = { (minutes: Double) in QuotaLogic.iso.string(from: Date().addingTimeInterval(minutes * 60 - 30)) }
+            var all = QuotaLogic.load()?.providers ?? [:]
+            all["codex"] = QuotaProvider(windows: [QuotaWindow(id: "5h", label: "5h", minutes: 300, remainingPercent: 88, resetsAt: at(250)),
+                                                   QuotaWindow(id: "7d", label: "7d", minutes: 10080, remainingPercent: 69, resetsAt: at(7860))], fetchedAt: at(0), error: nil)
+            return QuotaCache(providers: all)
+        }
         let at = { (s: TimeInterval) in QuotaLogic.iso.string(from: Date().addingTimeInterval(s)) }
         let v = { (k: String) in demo.values[k] ?? 0 }
         return QuotaCache(providers: Dictionary(uniqueKeysWithValues: Provider.all.map { p in
@@ -193,6 +174,8 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDele
     private var cityItem: NSMenuItem?
     private var cityWindow: CityWindow?
     var quotaViews: [QuotaView] = []
+    private var pairView: PairView?
+    private var taps: [TapView] = []   // of the meter's place
     private var corner: MiniStatusView?
     var fastTick: Timer?
     var location: LocationTracker?
@@ -289,7 +272,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDele
     }
 
     private func forgetViews() {
-        quotaViews = []; slotViews = [:]; shownSlot = ""; approvalKey = nil; approvalViews = [:]; callViews = [:]
+        quotaViews = []; pairView = nil; taps = []; slotViews = [:]; shownSlot = ""; approvalKey = nil; approvalViews = [:]; callViews = [:]
     }
 
     private let mainId = NSTouchBarItem.Identifier("tbl.main")
@@ -328,21 +311,38 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDele
         switch mode {
         case "approve": v = approvals.makeView()
         case "open": v = openButtons()
+        case "pair":
+            let pv = PairView { [weak self] in self?.choose($0) }
+            pv.update(quotaCache())
+            pairView = pv
+            taps += pv.halves
+            v = pv
         default:
             let qv = QuotaView(provider: p)
             qv.update(quotaCache())
             quotaViews.append(qv)
-            let row = NSStackView(views: bothOpen ? [ProviderIcon(p), qv] : [qv])
+            let back = pairReady
+            let row = NSStackView(views: bothOpen && !back ? [ProviderIcon(p), qv] : [qv])
             row.spacing = 10
             let tap = TapView(content: row, onTap: { App.openApp(p) }, onLong: refreshQuota)
             tap.takesTap = { [weak qv] in qv?.turn(at: $0) ?? false }
-            v = tap
+            taps.append(tap)
+            if back {
+                let both = NSStackView(views: [NSImageView(image: backArrow), ProviderIcon(p)])
+                both.spacing = 7
+                both.edgeInsets.right = 6   // more room for the finger
+                let button = TapView(content: both, onTap: { [weak self] in self?.choose(nil) })
+                taps.append(button)
+                let all = NSStackView(views: [button, tap])
+                all.spacing = 0   // 4 inside each one
+                v = all
+            } else { v = tap }
         }
         slotViews[mode] = v
         return v
     }
 
-    private func slotMode(_ p: String) -> String { assistantOpen ? "meter-\(p)\(bothOpen ? "-icon" : "")" : approvals.waiting ? "approve" : "open" }
+    private func slotMode(_ p: String) -> String { assistantOpen ? shown == nil ? "pair" : "meter-\(p)\(pairReady ? "-back" : bothOpen ? "-icon" : "")" : approvals.waiting ? "approve" : "open" }
 
     // SF Mono <-> SF Sans, fading the bar out and back in.
     func toggleFont() {
@@ -427,13 +427,14 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDele
             approvalViews = [:]
         }
         if call == nil { callViews = [:] }
+        if busy == nil { byHand = false }
         // A request or a call needs its buttons.
         if approvals.waiting || call != nil || demo != nil { closeMenu() }
         corner?.update(call: call)
-        let shown = "\(slotMode(provider)) \(approvalKey ?? "")"
-        let target = slot != nil && shown != shownSlot ? slotView() : nil
+        let now = "\(slotMode(provider)) \(approvalKey ?? "")"
+        let target = slot != nil && now != shownSlot ? slotView() : nil
         // A tap meant for ✓ or ✕ must not also be taken by the meter's own tap.
-        slotViews.values.compactMap { $0 as? TapView }.flatMap(\.gestureRecognizers).forEach { $0.isEnabled = !approvals.waiting }
+        taps.flatMap(\.gestureRecognizers).forEach { $0.isEnabled = !approvals.waiting }
         for v in quotaViews {
             guard let a = activities[v.provider] else { continue }
             // The one on its way out keeps still.
@@ -454,8 +455,8 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDele
         }
         // Last, so the new view comes in complete. Another assistant wipes in; anything else fades.
         if let target {
-            slot?.show(target, wipe: assistantOpen && shownSlot.hasPrefix("meter-") && shownProvider != provider)
-            shownSlot = shown
+            slot?.show(target, wipe: assistantOpen && shownSlot.hasPrefix("meter-") && shown != nil && shownProvider != provider)
+            shownSlot = now
             shownProvider = provider
         }
         keepBeat()
@@ -498,8 +499,9 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDele
     }
 
     func drawQuota() {
-        if !quotaViews.isEmpty {
+        if !quotaViews.isEmpty || pairView != nil {
             let cache = quotaCache()
+            pairView?.update(cache)
             quotaViews.forEach { $0.update(cache) }
         }
         renderActivity()

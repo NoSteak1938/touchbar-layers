@@ -131,6 +131,19 @@ async function video() {
   await at(30);
 }
 
+// scripts/prototype.sh chatgpt: now and then the made-up ChatGPT works and asks for something, until it is stopped.
+async function chatgpt() {
+  const codex = { provider: "codex" };
+  while (!(await send("Interrupt", "", codex).then(() => true, () => false))) await wait(500);   // the app is opening
+  for (;;) {
+    await wait(40_000);
+    say("ChatGPT works, then asks for permission (you can tap the buttons)");
+    await work("codex");
+    await buttons(["apply_patch"], "codex", 10);
+    await send("Stop", "", codex);
+  }
+}
+
 let ended = false;
 async function end() {
   if (ended) return;
@@ -140,7 +153,7 @@ async function end() {
 }
 process.on("SIGINT", () => end().finally(() => process.exit(130)));
 try {
-  await (process.argv[2] === "video" ? video() : main());
+  await (process.argv[2] === "video" ? video() : process.argv[2] === "chatgpt" ? chatgpt() : main());
   await end();
   console.log("Done.");
 } catch (e) {

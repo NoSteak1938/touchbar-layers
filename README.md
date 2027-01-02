@@ -38,6 +38,7 @@ If a number has a `~` in front and the bar turns gray, the data is more than 30 
 | Do this | And this happens |
 |---|---|
 | Tap the meter | Opens the app of the assistant on screen |
+| Tap one of the two assistants | Shows its whole meter. **‹** goes back to the two |
 | Hold the meter | Fetches fresh numbers now |
 | Tap or swipe the 7d area | Switches between weekly use and context |
 | Tap or swipe the right corner | Next page: time, date, forecast |
@@ -87,7 +88,7 @@ While the assistant works, the 7d area tells you what it's doing and for how lon
 | <img src="docs/screens/state-error.png" width="300" alt="Error"> | The turn failed. **Limit reached** looks the same |
 | <img src="docs/screens/state-closed.png" width="170" alt="Two buttons, one with the Claude icon and one with the ChatGPT icon"> | Both apps are closed. Tap one to open it, or to get it if it isn't on your Mac |
 
-With both assistants in use, an icon shows which one you're looking at. The bar follows whichever did something last.
+With both apps open, the bar rests with the two side by side, each with its icon and its 5h limit. Tap one to see its whole meter, and tap **‹** to go back to the two. When one of them starts working or asks for something, the bar shows that one, and goes back to what you had chosen when it's over.
 
 ![Claude with an orange accent, ChatGPT with a green one](docs/screens/assistants.png)
 
@@ -206,7 +207,7 @@ Your original Touch Bar settings come back, and the hooks, the status line and t
 
 ```bash
 node --test test/*.test.mjs
-for t in activity call city menu; do swiftc $(ls app/Sources/*.swift | grep -v main.swift) test/$t/main.swift -o /tmp/$t-test && /tmp/$t-test; done
+for t in activity call city menu pair; do swiftc $(ls app/Sources/*.swift | grep -v main.swift) test/$t/main.swift -o /tmp/$t-test && /tmp/$t-test; done
 ./scripts/build-app.sh
 ```
 

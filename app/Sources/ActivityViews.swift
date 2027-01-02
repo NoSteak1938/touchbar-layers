@@ -116,6 +116,20 @@ final class FadeSlot: NSView {
     }
 }
 
+// "Back", in the menu and in the meter: as tall as the digits beside it and with the weight of the icons, not the small one of the font.
+let backArrow = NSImage(size: NSSize(width: 6, height: 10), flipped: false) { r in
+    let p = NSBezierPath()
+    p.lineWidth = 1.5
+    p.lineCapStyle = .round
+    p.lineJoinStyle = .round
+    p.move(to: NSPoint(x: r.maxX - 1, y: r.maxY - 1))
+    p.line(to: NSPoint(x: r.minX + 1, y: r.midY))
+    p.line(to: NSPoint(x: r.maxX - 1, y: r.minY + 1))
+    tileGray.setStroke()
+    p.stroke()
+    return true
+}
+
 // For a change of color in place: the old look dissolves into the new one.
 func dissolve(_ view: NSView, _ time: TimeInterval = 0.4) {
     guard view.window != nil else { return }

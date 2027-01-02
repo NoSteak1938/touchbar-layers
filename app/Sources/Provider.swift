@@ -13,6 +13,17 @@ private func rgb(_ hex: Int) -> NSColor {
 
 enum Provider {
     static let all = ["claude", "codex"]
+    // scripts/prototype.sh chatgpt: a made-up ChatGPT, for who does not have it.
+    static let simulated = ProcessInfo.processInfo.environment["TBL_FAKE_CHATGPT"] != nil
+
+    // Whose meter to show; nil for the two side by side, which is how they rest when both have limits (`pair`).
+    // A tap (`byHand`) is kept during a task, but a request and a call need their own buttons.
+    static func shown(asking: String?, call: Bool, busy: String?, byHand: Bool, pair: Bool, chosen: String?, resting: String) -> String? {
+        if let asking { return asking }
+        if call { return "claude" }
+        if let busy, !(pair && byHand) { return busy }
+        return pair ? chosen : resting
+    }
 
     static func appIds(_ p: String) -> [String] {
         if p == "codex" { return ["com.openai.codex", "com.openai.chat"] }
@@ -26,7 +37,7 @@ enum Provider {
         Set(all.filter { appIds($0).contains { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty } })
     }
     static func refreshOpen() { open = running() }
-    static func isOpen(_ p: String) -> Bool { open.contains(p) }
+    static func isOpen(_ p: String) -> Bool { open.contains(p) || simulated && p == "codex" }
 
     // OpenAI's green is #10A37F; the box is a darker one, so white text on it has the same contrast as on Claude's orange.
     static func accent(_ p: String) -> Accent {

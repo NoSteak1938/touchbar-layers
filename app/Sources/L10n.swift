@@ -22,9 +22,9 @@ private let texts: [String: (pt: String, es: String)] = [
     "Turn off microphone": ("Desativar microfone", "Desactivar micrófono"),
     "Turn on microphone": ("Ativar microfone", "Activar micrófono"),
     "Control calls from the Touch Bar": ("Controlar chamadas pela Touch Bar", "Controlar llamadas desde la Touch Bar"),
-    "To start, mute and end calls with Claude, macOS requires the Accessibility permission. TouchBar Layers uses it only for this.":
-        ("Para iniciar, mutar e encerrar chamadas do Claude, o macOS exige a permissão de Acessibilidade. O TouchBar Layers só a usa para isso.",
-         "Para iniciar, silenciar y finalizar llamadas con Claude, macOS exige el permiso de Accesibilidad. TouchBar Layers solo lo usa para esto."),
+    "To start, mute and end calls with Claude, macOS requires the Accessibility permission. Touch Bar AI Sidekick uses it only for this.":
+        ("Para iniciar, mutar e encerrar chamadas do Claude, o macOS exige a permissão de Acessibilidade. O Touch Bar AI Sidekick só a usa para isso.",
+         "Para iniciar, silenciar y finalizar llamadas con Claude, macOS exige el permiso de Accesibilidad. Touch Bar AI Sidekick solo lo usa para esto."),
     "Continue": ("Continuar", "Continuar"),
     "Not now": ("Agora não", "Ahora no"),
     "Context": ("Contexto", "Contexto"),

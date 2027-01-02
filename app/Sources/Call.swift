@@ -140,7 +140,7 @@ final class Calls {
         a.icon = NSImage(systemSymbolName: "phone.circle.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 48, weight: .regular).applying(.init(paletteColors: [.white, Provider.accent("claude").box])))
         a.messageText = L("Control calls from the Touch Bar")
-        a.informativeText = L("To start, mute and end calls with Claude, macOS requires the Accessibility permission. TouchBar Layers uses it only for this.")
+        a.informativeText = L("To start, mute and end calls with Claude, macOS requires the Accessibility permission. Touch Bar AI Sidekick uses it only for this.")
         a.addButton(withTitle: L("Continue"))
         a.addButton(withTitle: L("Not now"))
         return a

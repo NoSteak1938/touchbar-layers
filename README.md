@@ -1,4 +1,4 @@
-# TouchBar Layers
+# Touch Bar AI Sidekick
 
 Your Claude and ChatGPT (Codex) limits on the Touch Bar, plus what they're doing right now and buttons to approve or deny what they ask for.
 
@@ -6,7 +6,7 @@ https://github.com/user-attachments/assets/ed131a71-1179-4f7f-8bd5-e5ad4d296428
 
 ![The bar filling up, Claude working, an approval, ChatGPT taking over, an error and a full context](docs/screens/demo.gif)
 
-This is a fork of [Genesius001/touchbar-layers](https://github.com/Genesius001/touchbar-layers), which did the hard part: getting the limits and drawing on the Touch Bar. I gave the whole app a new look and added the activity, the approvals and the rest of what's below. If you'd rather see percent *left*, in color, go with the original.
+This project started from [Genesius001's touchbar-layers](https://github.com/Genesius001/touchbar-layers), which figured out how to read the limits and draw on the Touch Bar. I gave the whole app a new look and added the activity, the approvals and the rest of what's below. If you'd rather see percent *left*, in color, go with the original.
 
 The pictures here use made-up numbers.
 

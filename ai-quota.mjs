@@ -156,7 +156,7 @@ async function fetchCodexAppServer(args) {
         }
       }
     });
-    send({ method: 'initialize', id: 1, params: { clientInfo: { name: 'touchbar-layers', title: 'TouchBar Layers', version: '0.1.0' } } });
+    send({ method: 'initialize', id: 1, params: { clientInfo: { name: 'touchbar-layers', title: 'Touch Bar AI Sidekick', version: '0.1.0' } } });
   });
 }
 

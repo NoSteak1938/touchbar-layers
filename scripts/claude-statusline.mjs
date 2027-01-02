@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Claude Code status line. Claude Code passes JSON here on stdin.
-// We take only rate_limits (percentages and reset times) and write them to the TouchBar Layers cache.
+// We take only rate_limits (percentages and reset times) and write them to the Touch Bar AI Sidekick cache.
 // Nothing about the account, tokens or conversations is saved. No dependencies.
 import { promises as fs } from 'node:fs';
 import os from 'node:os';

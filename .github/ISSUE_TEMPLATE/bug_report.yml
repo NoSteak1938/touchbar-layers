@@ -39,7 +39,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: TouchBar Layers version
+      label: Touch Bar AI Sidekick version
       placeholder: v0.1.0 or commit
   - type: dropdown
     id: install

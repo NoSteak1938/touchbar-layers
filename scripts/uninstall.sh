@@ -1,5 +1,5 @@
 #!/bin/bash
-# Removes TouchBar Layers completely. Restores the original Touch Bar settings and removes everything install.sh added.
+# Removes Touch Bar AI Sidekick completely. Restores the original Touch Bar settings and removes everything install.sh added.
 #
 #   ./scripts/uninstall.sh --dry-run   only show what would be done
 #   ./scripts/uninstall.sh             do it
@@ -64,4 +64,4 @@ say "removing the app, settings, cache and logs"
 do_ "rm -rf '$SUPPORT' '$HOME/Library/Caches/touchbar-layers'"
 do_ "rm -f '$HOME'/Library/Logs/touchbar-layers-*.log"
 
-[ $DRY = 1 ] && say "this was a dry run, nothing was changed" || say "done: TouchBar Layers is removed, the Touch Bar works as before"
+[ $DRY = 1 ] && say "this was a dry run, nothing was changed" || say "done: Touch Bar AI Sidekick is removed, the Touch Bar works as before"

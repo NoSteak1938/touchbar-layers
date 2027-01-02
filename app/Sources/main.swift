@@ -1,4 +1,4 @@
-// TouchBar Layers: draws the limits, the activity and the settings over the system Touch Bar.
+// Touch Bar AI Sidekick: draws the limits, the activity and the settings over the system Touch Bar.
 
 import AppKit
 
@@ -595,7 +595,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDele
     func setupTray() {
         let item = NSCustomTouchBarItem(identifier: NSTouchBarItem.Identifier(App.trayId))
         let button = NSButton(image: Self.trayIcon, target: self, action: #selector(reapply))
-        button.setAccessibilityLabel("TouchBar Layers")
+        button.setAccessibilityLabel("Touch Bar AI Sidekick")
         item.view = button
         trayItem = item
         PrivateTB.addTrayItem(item)
@@ -605,7 +605,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDele
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let icon = Self.trayIcon.copy() as! NSImage
         icon.isTemplate = true
-        icon.accessibilityDescription = "TouchBar Layers"
+        icon.accessibilityDescription = "Touch Bar AI Sidekick"
         item.button?.image = icon
         let m = NSMenu()
         m.delegate = self

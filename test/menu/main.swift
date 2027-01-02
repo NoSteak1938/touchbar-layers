@@ -23,7 +23,7 @@ func picture(_ v: NSView, _ name: String) {
     v.cacheDisplay(in: v.bounds, to: rep)
     try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[1] + "/\(name).png"))
 }
-MenuView.version = "0.3.0"; MenuView.name = "TouchBar Layers"; MenuView.stage = "beta"; let m = MenuView()
+MenuView.version = "0.3.0"; MenuView.name = "Touch Bar AI Sidekick"; MenuView.stage = "beta"; let m = MenuView()
 var quits = 0
 m.onQuit = { quits += 1 }
 func press(_ text: String) { let v = m.items.first { "\($0.name) \($0.value)".contains(text) }; check(v?.accessibilityPerformPress() == true, "press \(text)") }

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs TouchBar Layers. Safe to run again: it updates the files and keeps your settings.
+# Installs Touch Bar AI Sidekick. Safe to run again: it updates the files and keeps your settings.
 #
 # What gets installed (all of it only in the user's home folder):
 #   ~/Library/Application Support/touchbar-layers/   app, working copy of the collector, settings, backup of the Touch Bar settings

@@ -5,7 +5,7 @@
   <key>CFBundleIdentifier</key><string>com.touchbarlayers.app</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key><array><string>en</string><string>pt-BR</string><string>es</string></array>
-  <key>CFBundleName</key><string>TouchBar Layers</string>
+  <key>CFBundleName</key><string>Touch Bar AI Sidekick</string>
   <key>CFBundleExecutable</key><string>TouchBarLayers</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.6.0</string>

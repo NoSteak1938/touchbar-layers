@@ -157,7 +157,7 @@ try {
   await end();
   console.log("Done.");
 } catch (e) {
-  if (["ENOENT", "ECONNREFUSED"].includes(e.code)) console.error("TouchBar Layers isn't running. Install it with ./scripts/install.sh or open it again.");
+  if (["ENOENT", "ECONNREFUSED"].includes(e.code)) console.error("Touch Bar AI Sidekick isn't running. Install it with ./scripts/install.sh or open it again.");
   else { await end().catch(() => {}); console.error(e.message); }
   process.exitCode = 1;
 }

@@ -40,8 +40,8 @@ final class TapView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    @objc func tap(_ g: NSGestureRecognizer) { if !Chord.shared.active, !takesTap(g) { Actions.run(onTap) } }
-    @objc func long(_ g: NSPressGestureRecognizer) { if g.state == .began, !Chord.shared.active { Actions.run(onLong) } }
+    @objc func tap(_ g: NSGestureRecognizer) { if !takesTap(g) { Actions.run(onTap) } }
+    @objc func long(_ g: NSPressGestureRecognizer) { if g.state == .began { Actions.run(onLong) } }
 }
 
 final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
@@ -129,7 +129,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         case "calm": demo!.values["claude.5h"] = 42; demo!.values["claude.7d"] = 18
         case "weekalarm": demo!.values["claude.7d"] = 91
         case "call": demo!.call = CallState()
-        case "dial": miniViews.forEach { showPress($0.mainButton) }; demo!.call = CallState(connecting: true)
+        case "dial": miniViews.forEach { showPress($0.micButton) }; demo!.call = CallState(connecting: true)
         case "calllocked": demo!.call = CallState(locked: true)
         case "mute", "unmute", "hangup":
             miniViews.forEach { showPress(step == "hangup" ? $0.mainButton : $0.micButton) }
@@ -248,6 +248,12 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     var tick: Timer?
     private var beat: Timer?
     private var checkingVPN = false
+    private var menu: MenuView?
+    private var main: MainView?
+    private var turning = false   // the menu is coming in or going away
+    private var made = 0   // the bar keeps the items it made, so each time they get new names
+    // Started by scripts/prototype.sh in place of the installed app, which comes back after it.
+    private let prototype = ProcessInfo.processInfo.environment["TBL_PROTOTYPE"] != nil
     private var entering = false   // the new layer waits, hidden, for the wipe to open
     private var marked = Date.distantPast
     private var cacheChanged = false
@@ -258,7 +264,6 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         active = readState() ?? config.defaultProfile
         setupStatusItem()
         setupTray()
-        Chord.shared.onChord = { [weak self] in self?.toggleFont() }
         approvals.onChange = { [weak self] in self?.renderActivity() }
         approvals.onEvent = { [weak self] msg in
             guard let self else { return }
@@ -308,8 +313,11 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         // Every 30 s, recalculate the time to reset and staleness (no redraw if nothing changed).
         tick = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in Provider.refreshOpen(); self?.refreshQuota(); self?.refreshMonitorData() }
         tick?.tolerance = 3
-        if LocationTracker.enabledInSettings() { location = LocationTracker(); location?.start() }
+        // The prototype uses the place the installed app found, so macOS does not ask again.
+        if LocationTracker.enabledInSettings(), !prototype { location = LocationTracker(); location?.start() }
 
+        // The installer turns it on again to start the app.
+        if !prototype, !Prefs.autostart { App.setAutostart(false) }
         apply()
         log("started, profile=\(active)")
     }
@@ -367,11 +375,11 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     // MARK: rendering
 
     // inPlace: the bar stays open and only its items change, so the Control Strip does not move.
-    // shortcut: the bar keeps the items it made, so a layer can come in this way only once; reopen it to show one again.
     func apply(inPlace: Bool = false) {
         let open = inPlace ? bar : nil
         if open == nil, let old = bar { PrivateTB.dismiss(old); bar = nil }
         quotaViews = []; valueViews = []; clockViews = []; vpnViews = []; batteryViews = []; diskViews = []; weatherIcons = []; miniViews = []
+        menu = nil; main = nil; turning = false; made += 1
         slot = nil; slotViews = [:]; shownSlot = ""; quotaItem = nil; approvalKey = nil; approvalViews = [:]; callViews = [:]
         updateStatusMenu()
         scheduleLocal()
@@ -386,11 +394,11 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         // The flexibleSpace type is the system flexible space: it pushes blocks to the edges and the center.
         // Skip icons of apps that are not on this Mac (the default layout is the same for everyone).
         let meter = p.items?.firstIndex { $0.type == "quota" }
-        b.defaultItemIdentifiers = (p.items ?? []).enumerated().compactMap { i, it in
+        b.defaultItemIdentifiers = App.isMain(p) ? [.init("tbl.\(p.id).\(made).main")] : (p.items ?? []).enumerated().compactMap { i, it in
             // One meter serves both assistants.
             if it.type == "quota", i != meter { return nil }
             if it.type == "appIcon", let app = it.app, !FileManager.default.fileExists(atPath: app) { return nil }
-            return it.type == "flexibleSpace" ? .flexibleSpace : NSTouchBarItem.Identifier("tbl.\(p.id).\(i)")
+            return it.type == "flexibleSpace" ? .flexibleSpace : NSTouchBarItem.Identifier("tbl.\(p.id).\(made).\(i)")
         }
         bar = b
         if open != nil { return }
@@ -399,19 +407,23 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     }
 
     func touchBar(_ touchBar: NSTouchBar, makeItemForIdentifier id: NSTouchBarItem.Identifier) -> NSTouchBarItem? {
-        guard let p = profile(active), let idx = id.rawValue.split(separator: ".").last.flatMap({ Int($0) }),
-              let items = p.items, idx < items.count else { return nil }
+        guard let p = profile(active), let items = p.items else { return nil }
+        if id.rawValue.hasSuffix(".main") {
+            let mini = makeCorner(dials: true)
+            let v = MainView(left: makeSlot(items.first { $0.type == "quota" }!), right: TapView(content: mini, onTap: nil, onLong: nil))
+            main = v
+            let item = NSCustomTouchBarItem(identifier: id)
+            item.view = v
+            if entering { v.alphaValue = 0 }
+            return item
+        }
+        guard let idx = id.rawValue.split(separator: ".").last.flatMap({ Int($0) }), idx < items.count else { return nil }
         let cfg = items[idx]
         if cfg.type == "quota" {
-            // One place for the meter, the approve buttons and the ones that open an assistant.
-            quotaItem = cfg
-            let s = FadeSlot(slotView())
-            slot = s
-            Chord.shared.attach(to: s, side: "left")
+            let s = makeSlot(cfg)
             let item = NSCustomTouchBarItem(identifier: id)
             item.view = s
             if entering { s.alphaValue = 0 }
-            DispatchQueue.main.async { [weak self] in self?.renderActivity() }
             return item
         }
         let content: NSView
@@ -444,10 +456,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             let w = WeatherIconView(); w.update(MonitorData.load()); weatherIcons.append(w); content = w
         case "miniStatus":
             // Only where the call's own buttons can show.
-            let m = MiniStatusView(press: p.items?.contains { $0.type == "quota" } == true ? { [weak self] in if self?.demo == nil { self?.calls.press($0) } } : nil)
-            m.update(call: call)
-            miniViews.append(m); content = m
-            Chord.shared.attach(to: m, side: "right")
+            content = makeCorner(dials: p.items?.contains { $0.type == "quota" } == true)
         case "clock":
             let c = ClockView(); c.update(); clockViews.append(c); content = c
         case "vpn":
@@ -465,10 +474,32 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         if let w = cfg.width { content.widthAnchor.constraint(equalToConstant: w).isActive = true }
         let item = NSCustomTouchBarItem(identifier: id)
         let tap = TapView(content: content, onTap: cfg.onTap, onLong: cfg.onLongPress)
-        if touchBar.defaultItemIdentifiers.first == id { Chord.shared.attach(to: tap, side: "left") }
         item.view = tap
         if entering { tap.alphaValue = 0 }
         return item
+    }
+
+    // The assistants' layer: the limits and the corner, in one piece, so that the menu opens over them and the gear never leaves.
+    // shortcut: a layer with other tiles next to these has no menu; it goes away with the other layers.
+    private static func isMain(_ p: ProfileConfig) -> Bool { p.items?.compactMap(\.type).filter { $0 != "flexibleSpace" } == ["quota", "miniStatus"] }
+
+    // One place for the meter, the approve buttons and the ones that open an assistant.
+    private func makeSlot(_ cfg: ItemConfig) -> FadeSlot {
+        quotaItem = cfg
+        let s = FadeSlot(slotView())
+        slot = s
+        DispatchQueue.main.async { [weak self] in self?.renderActivity() }
+        return s
+    }
+
+    private func makeCorner(dials: Bool) -> MiniStatusView {
+        let m = MiniStatusView(press: dials ? { [weak self] in
+            guard let self, self.demo == nil else { return }
+            if $0 != .menu { self.calls.press($0) } else if self.menu == nil { self.openMenu() } else { self.closeMenu() }
+        } : nil)
+        m.update(call: call)
+        miniViews.append(m)
+        return m
     }
 
     // MARK: the meter's place
@@ -504,23 +535,76 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     func toggleFont() {
         UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: sansFontKey), forKey: sansFontKey)
         log("font: \(UserDefaults.standard.bool(forKey: sansFontKey) ? "SF Sans" : "SF Mono")")
-        let views = { [weak self] () -> [NSView] in
-            guard let bar = self?.bar else { return [] }
-            return bar.defaultItemIdentifiers.compactMap { bar.item(forIdentifier: $0)?.view }
-        }
-        NSAnimationContext.runAnimationGroup({ c in
-            c.duration = 0.2
-            views().forEach { $0.animator().alphaValue = 0 }
-        }, completionHandler: {
+        let views = { [weak self] () -> [NSView] in self?.barViews ?? [] }
+        fade(views(), to: 0, 0.2) {
             self.apply()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 views().forEach { $0.wantsLayer = true; $0.alphaValue = 0 }
-                NSAnimationContext.runAnimationGroup { c in
-                    c.duration = 0.2
-                    views().forEach { $0.animator().alphaValue = 1 }
-                }
+                self.fade(views(), to: 1, 0.2)
             }
-        })
+        }
+    }
+
+    private var barViews: [NSView] { bar.map { b in b.defaultItemIdentifiers.compactMap { b.item(forIdentifier: $0)?.view } } ?? [] }
+
+    private func fade(_ views: [NSView], to alpha: CGFloat, _ time: TimeInterval, then done: @escaping () -> Void = {}) {
+        NSAnimationContext.runAnimationGroup({ c in
+            c.duration = time
+            views.forEach { $0.animator().alphaValue = alpha }
+        }, completionHandler: done)
+    }
+
+    // MARK: the settings, over the limits. The gear stays where it is and only changes color.
+
+    private func openMenu() {
+        guard menu == nil, !turning, let main, let slot, let corner = miniViews.first, !approvals.waiting, call == nil else { return }
+        let m = MenuView()
+        m.onQuit = { [weak self] in self?.quit() }
+        if !prototype { m.onAutostart = { App.setAutostart($0) } }
+        m.alphaValue = 0
+        menu = m
+        turning = true
+        corner.menuOpen = true
+        fade([slot, corner.micButton], to: 0, 0.1) { [weak self] in
+            guard let self, self.menu === m else { return }   // the bar was drawn again meanwhile
+            self.turning = false
+            slot.isHidden = true
+            main.cover(with: m)
+            self.fade([m], to: 1, 0.1)
+            log("menu: open")
+            self.renderActivity()
+        }
+    }
+
+    private func closeMenu() {
+        guard let m = menu, !turning, let main, let corner = miniViews.first else { return }
+        turning = true
+        corner.menuOpen = false
+        fade([m], to: 0, 0.1) { [weak self] in
+            guard let self, self.menu === m else { return }
+            self.turning = false
+            self.menu = nil
+            m.removeFromSuperview()
+            if m.changed, let cfg = self.quotaItem {
+                self.quotaViews = []; self.slotViews = [:]; self.shownSlot = ""; self.approvalKey = nil; self.approvalViews = [:]; self.callViews = [:]
+                main.left = self.makeSlot(cfg)
+                self.slot?.alphaValue = 0
+                corner.restyle()
+            }
+            guard let slot = self.slot else { return }
+            slot.isHidden = false
+            self.fade([slot, corner.micButton], to: 1, 0.1)
+            log("menu: closed")
+            self.renderActivity()
+        }
+    }
+
+    // launchd opens the app at login, unless it is told not to. The one running now goes on.
+    private static func setAutostart(_ on: Bool) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        p.arguments = [on ? "enable" : "disable", "gui/\(getuid())/com.touchbarlayers.app"]
+        do { try p.run() } catch { log("autostart: \(error.localizedDescription)") }
     }
 
     func renderActivity() {
@@ -531,10 +615,11 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             approvalViews = [:]
         }
         if call == nil { callViews = [:] }
+        // A request or a call needs its buttons.
+        if approvals.waiting || call != nil || demo != nil { closeMenu() }
         miniViews.forEach { $0.update(call: call) }
         let shown = "\(slotMode(provider)) \(approvalKey ?? "")"
         let target = slot != nil && shown != shownSlot ? slotView() : nil
-        Chord.shared.enable("left", !approvals.waiting)
         // A tap meant for ✓ or ✕ must not also be taken by the meter's own tap.
         slotViews.values.compactMap { $0 as? TapView }.flatMap(\.gestureRecognizers).forEach { $0.isEnabled = !approvals.waiting }
         for v in quotaViews {
@@ -763,7 +848,7 @@ final class App: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         if let b = bar { PrivateTB.dismiss(b) }
         if let t = trayItem { PrivateTB.removeTrayItem(t) }
         PrivateTB.setControlStripPresence(App.trayId, false)
-        restoreUserSettings()
+        if !prototype { restoreUserSettings() }
         NSApp.terminate(nil)
     }
 

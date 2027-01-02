@@ -117,6 +117,7 @@ final class Calls {
     func press(_ button: CallPress) {
         if button == .shown { check(); return }
         if button == .dial { dial(); return }
+        if button == .menu { return }
         let end = button == .end
         guard let now = state, end || !now.connecting else { return }
         if now.locked { explain(); return }

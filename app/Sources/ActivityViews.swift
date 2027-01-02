@@ -117,11 +117,11 @@ final class FadeSlot: NSView {
 }
 
 // For a change of color in place: the old look dissolves into the new one.
-func dissolve(_ view: NSView) {
+func dissolve(_ view: NSView, _ time: TimeInterval = 0.4) {
     guard view.window != nil else { return }
     let t = CATransition()
     t.type = .fade
-    t.duration = 0.4
+    t.duration = time
     view.layer?.add(t, forKey: "dissolve")
 }
 
@@ -391,9 +391,9 @@ final class CallView: NSTextField {
     }
 }
 
-enum CallPress { case shown, dial, mic, end }
+enum CallPress { case shown, dial, mic, end, menu }
 
-// The buttons of a call: a microphone, and the one that calls and then hangs up, in the same place.
+// The buttons of the corner. At the left the one that calls, then the microphone; at the right the gear, then the one that hangs up.
 final class CallButton: NSImageView {
     private var shown = ""
     var press: () -> Void = {}
@@ -409,20 +409,27 @@ final class CallButton: NSImageView {
     override func accessibilityPerformPress() -> Bool { press(); return true }
 
     func show(mic c: CallState?) {
-        let gray = c.map { $0.locked || $0.connecting } ?? true, muted = c?.muted == true
+        guard let c else { set("dial", label: "Call Claude", CallButton.bars); return }
+        let gray = c.locked || c.connecting, muted = c.muted
         set(gray ? "mic gray" : muted ? "muted" : "mic", label: muted ? "Turn on microphone" : "Turn off microphone",
             gray ? CallButton.locked("mic.fill") : muted ? CallButton.icon("mic.slash.fill", .black, fill: NSColor(white: 0.9, alpha: 1), stroke: nil) : CallButton.icon("mic.fill"))
     }
 
-    func show(main c: CallState?) {
-        guard let c else { set("dial", label: "Call Claude", CallButton.bars); return }
+    func show(main c: CallState?, menuOpen: Bool) {
+        guard let c else { showGear(lit: menuOpen); return }
         set(c.locked ? "end gray" : "end", label: "End call",
             c.locked ? CallButton.locked("phone.down.fill") : CallButton.icon("phone.down.fill", .white, fill: .systemRed, stroke: nil))
     }
 
-    private func set(_ key: String, label: String, _ make: @autoclosure () -> NSImage) {
+    // Lit while the menu is open.
+    private func showGear(lit: Bool) {
+        set(lit ? "gear lit" : "gear", label: lit ? "Close settings" : "Settings", time: 0.15,
+            lit ? CallButton.icon("gearshape.fill", .black, size: 14.5, fill: NSColor(white: 0.9, alpha: 1), stroke: nil) : CallButton.icon("gearshape.fill", size: 14.5))
+    }
+
+    private func set(_ key: String, label: String, time: TimeInterval = 0.4, _ make: @autoclosure () -> NSImage) {
         guard key != shown else { return }
-        if !shown.isEmpty { dissolve(self) }
+        if !shown.isEmpty { dissolve(self, time) }
         shown = key
         image = make()
         setAccessibilityLabel(L(label))
@@ -430,11 +437,11 @@ final class CallButton: NSImageView {
 
     private static func locked(_ name: String) -> NSImage { icon(name, NSColor(white: 0.42, alpha: 1), stroke: NSColor(white: 1, alpha: 0.24)) }
 
-    private static func icon(_ name: String, _ color: NSColor = NSColor(white: 1, alpha: 0.9), fill: NSColor = .black,
+    private static func icon(_ name: String, _ color: NSColor = NSColor(white: 1, alpha: 0.9), size: CGFloat = 13, fill: NSColor = .black,
                              stroke: NSColor? = NSColor(white: 1, alpha: 0.38)) -> NSImage {
         squircleImage(fill: fill, stroke: stroke) { r in
             guard let s = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 13, weight: .regular).applying(.init(paletteColors: [color]))) else { return }
+                .withSymbolConfiguration(.init(pointSize: size, weight: .regular).applying(.init(paletteColors: [color]))) else { return }
             s.draw(in: NSRect(x: r.midX - s.size.width / 2, y: r.midY - s.size.height / 2, width: s.size.width, height: s.size.height))
         }
     }

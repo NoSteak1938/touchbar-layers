@@ -69,6 +69,7 @@ if [ ! -f "$SUPPORT/profiles.json" ] || [ "${1:-}" = "--reset-profiles" ]; then 
 #    If something breaks later, the agents still come back up (trap), so the Touch Bar is not left without the app.
 AGENT_LIST="quota app"
 start_agents() {
+  launchctl enable "gui/$UIDN/com.touchbarlayers.app" 2>/dev/null || true   # Autostart off: the app turns it off again by itself
   for a in $AGENT_LIST; do
     launchctl bootstrap "gui/$UIDN" "$AGENTS/com.touchbarlayers.$a.plist" 2>/dev/null || true
   done

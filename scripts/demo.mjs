@@ -93,7 +93,7 @@ async function main() {
 
   say("Right corner: date and forecast");
   for (const page of ["page1", "page2", "page0"]) { await demo(page); await wait(2500); }
-  say("The other font (hold both ends of the bar)");
+  say("The other font");
   await demo("font"); await wait(3000); await demo("font"); await wait(1500);
   say("Claude closed");
   await demo("closed"); await wait(3000);
